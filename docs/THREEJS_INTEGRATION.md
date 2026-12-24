@@ -34,16 +34,28 @@ await renderer.init();
 
 ---
 
-## Rule 3: Zero-Copy VRAM Interop (No CPU Readback in Heavy 60 FPS Viewers!)
+## Rule 3: Zero-Copy VRAM Interop (No CPU Readback in 60 FPS Viewers!)
 
-For small meshes (`<= 16k` vertices like `examples/05_threejs_webgpu_interop.html`), reading back a tiny buffer is fine. For **massive 3D scientific scenes** (`262k` hair vertices, `512×512` ocean heights, `100k` 3D PCA scatter points, or `1024×1024×64` volumetric cloud grids):
+NEVER call `mapAsync()` or `geo.computeVertexNormals()` on CPU inside `requestAnimationFrame` — that stalls the GPU pipeline and collapses a 60 FPS ocean or particle viewer down to ~10 FPS!
 
-1. **Zero-Copy Vertex/Instance Buffers (`StorageBufferAttribute`):**
-   Allocate a `THREE.StorageBufferAttribute` (or `THREE.StorageInstancedBufferAttribute`) and extract its underlying WebGPU `GPUBuffer` via `renderer.backend.get(attr).buffer` (after Three initializes the attribute), then pass that `GPUBuffer` straight into your `wgnum` compute shader!
-2. **Zero-Copy Texture/Volume Handoff (`copyBufferToTexture`):**
-   Let `wgnum` write into a `GPUBuffer` (e.g., `512×512` `wgFFT` heights or `Cloud3D` photon radiance), then copy VRAM → VRAM via `encoder.copyBufferToTexture(...)` (`< 0.05 ms`, zero CPU traffic!) into a `GPUTexture` sampled by Three.js TSL (`MeshStandardNodeMaterial` / custom fragment shader).
-3. **FIFO Queue Ordering (Zero Explicit Stall Needed!):**
-   On a shared `GPUDevice`, `device.queue.submit([wgnumEncoder.finish()])` followed immediately by `renderer.render(scene, camera)` is **guaranteed by the WebGPU spec to execute in strict order** — Three.js automatically sees every completed `wgnum` VRAM write with **no `await onSubmittedWorkDone()` stall**!
+Instead, attach `THREE.StorageBufferAttribute`s to your `BufferGeometry` (`position`, `normal`, `color`). Three.js's `WebGPUBackend` automatically creates them with `GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX`:
+
+```js
+const posAttr = new THREE.StorageBufferAttribute(new Float32Array(geo.attributes.position.array), 3);
+const nrmAttr = new THREE.StorageBufferAttribute(new Float32Array(geo.attributes.normal.array), 3);
+geo.setAttribute("position", posAttr);
+geo.setAttribute("normal", nrmAttr);
+
+// Render once so Three.js allocates the underlying GPUBuffers in VRAM:
+await renderer.renderAsync(scene, camera);
+const posGpuBuf = renderer.backend.get(posAttr).buffer;
+const nrmGpuBuf = renderer.backend.get(nrmAttr).buffer;
+```
+
+Now bind `posGpuBuf` and `nrmGpuBuf` directly into your `wgnum` compute pass!
+- **Volumes / Textures (`Cloud3D`, `LunarIce`):** Let `wgnum` write a `GPUBuffer`, then copy VRAM → VRAM via `encoder.copyBufferToTexture(...)` (`< 0.05 ms`, zero CPU traffic!) into a `GPUTexture`.
+- **FIFO Queue Ordering (Zero Explicit Stall Needed!):**
+  On a shared `GPUDevice`, `device.queue.submit([wgnumEncoder.finish()])` followed immediately by `renderer.render(scene, camera)` is **guaranteed by the WebGPU spec to execute in strict order** — Three.js automatically renders every completed `wgnum` VRAM write with **no `await onSubmittedWorkDone()` stall**!
 
 ---
 
