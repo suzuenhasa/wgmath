@@ -4,6 +4,11 @@
 
 Built by `@suzuenhasa`.
 
+### Documentation & Guides
+- **[Getting Started (`docs/GETTING_STARTED.md`)](docs/GETTING_STARTED.md)** — Runnable Browser JS/TS & Native Rust `wgpu` examples, NumPy/SciPy/CUDA cheat-sheet, and the 5 WebGPU gotchas.
+- **[Thinking in GPU (`docs/THINKING_IN_GPU.md`)](docs/THINKING_IN_GPU.md)** — **For scientists coming from CPU code (Python / SciPy / R / Fortran):** the 6 concrete transformations (AoS→SoA batching, Casorati SVD video stacking, selective `df64`, `SELL-32` & deadlock-free DAG level-sets, Top-$K$ subspace PCA, and VRAM residency) that turn sequential science loops into 50×–3,000× GPU speedups!
+- **[Complete API & 52-Shader Reference (`docs/API_REFERENCE.md`)](docs/API_REFERENCE.md)** — Every JS SDK encoder, Rust host helper, and `.wgsl` shader catalog entry.
+
 ---
 
 ## Headline Results — Chrome WebGPU vs. Real NVIDIA CUDA (Exact Same RTX 2070!)
@@ -112,7 +117,10 @@ let sched = analyze_level_sets(rows, &l_row_ptr, &l_col_idx);
 ```text
 ├── README.md
 ├── THE_WEBGPU_JOURNEY.md          # Complete architecture & live RTX 2070 scoreboard
-├── docs/                          # Official-CUDA-header-audited parity specs
+├── docs/                          # User guides, GPU mental models & CUDA parity specs
+│   ├── GETTING_STARTED.md         # Zero-to-working Browser JS/TS & Rust wgpu guide
+│   ├── THINKING_IN_GPU.md         # Scientist's guide: transforming CPU loops for GPUs
+│   ├── API_REFERENCE.md           # Full SDK, Rust & 52-shader lookup reference
 │   ├── WGSOLVER_PARITY_SPEC.md
 │   ├── WGSPARSE_PARITY_SPEC.md
 │   └── WGBLAS_SHARED_CORE_SPEC.md
