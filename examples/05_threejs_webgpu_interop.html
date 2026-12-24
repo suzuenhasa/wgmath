@@ -63,14 +63,16 @@
       }
       @group(0) @binding(0) var<uniform> bp: BridgeParams;
       @group(0) @binding(1) var<storage, read> fft_h: array<vec2<f32>>;
-      @group(0) @binding(2) var<storage, read_write> pos_vram: array<f32>; // itemSize=3 (x, y, z)
-      @group(0) @binding(3) var<storage, read_write> nrm_vram: array<f32>; // itemSize=3 (nx, ny, nz)
-      @group(0) @binding(4) var<storage, read_write> col_vram: array<f32>; // itemSize=3 (r, g, b)
+      // NOTE: Three.js WebGPUBackend AUTOMATICALLY pads StorageBufferAttribute(itemSize=3)
+      // to 16-byte stride (vec4<f32>) in VRAM! Bind as array<vec4<f32>>!
+      @group(0) @binding(2) var<storage, read_write> pos_vram: array<vec4<f32>>;
+      @group(0) @binding(3) var<storage, read_write> nrm_vram: array<vec4<f32>>;
+      @group(0) @binding(4) var<storage, read_write> col_vram: array<vec4<f32>>;
 
       fn sample_h(x: u32, z: u32, N: u32) -> f32 {
         let raw = fft_h[z * N + x].x * bp.height_scale;
         // Soft hyperbolic crest limiter keeps swells realistic even at storm wind speeds
-        return tanh(raw * 0.55) * 1.85;
+        return tanh(raw * 0.65) * 1.45;
       }
 
       @compute @workgroup_size(16, 16)
@@ -80,7 +82,6 @@
         let x = gid.x;
         let z = gid.y;
         let idx = z * N + x;
-        let v3 = idx * 3u;
 
         let h  = sample_h(x, z, N);
         let xm = (x + N - 1u) % N;
@@ -92,23 +93,19 @@
         let dh_dz = (sample_h(x, zp, N) - sample_h(x, zm, N)) / (2.0 * bp.grid_step);
         let n = normalize(vec3<f32>(-dh_dx, 1.0, -dh_dz));
 
-        // Write ONLY y-height (x, z stay at PlaneGeometry grid positions!)
-        pos_vram[v3 + 1u] = h;
-        nrm_vram[v3 + 0u] = n.x;
-        nrm_vram[v3 + 1u] = n.y;
-        nrm_vram[v3 + 2u] = n.z;
+        // Update ONLY y-height in place (x, z stay at PlaneGeometry grid coordinates!)
+        pos_vram[idx].y = h;
+        nrm_vram[idx] = vec4<f32>(n.x, n.y, n.z, 0.0);
 
-        // Physically motivated ocean color: deep navy troughs -> turquoise swells -> seafoam crests
-        let t_h = clamp((h + 1.1) * 0.45, 0.0, 1.0);
-        let steep = clamp(length(vec2<f32>(dh_dx, dh_dz)) * 0.65, 0.0, 1.0);
-        let foam = clamp((h - 0.72) * 1.5 + steep * 0.35 - 0.15, 0.0, 1.0);
-        let deep = vec3<f32>(0.015, 0.09, 0.22);
-        let swell = vec3<f32>(0.04, 0.42, 0.56);
-        let crest = vec3<f32>(0.85, 0.96, 1.00);
-        let c = mix(mix(deep, swell, t_h), crest, foam * foam);
-        col_vram[v3 + 0u] = c.x;
-        col_vram[v3 + 1u] = c.y;
-        col_vram[v3 + 2u] = c.z;
+        // Deep sapphire troughs -> translucent turquoise mid-swells -> crisp whitecap crests
+        let t_h = clamp((h + 0.85) * 0.55, 0.0, 1.0);
+        let steep = clamp(length(vec2<f32>(dh_dx, dh_dz)) * 0.75, 0.0, 1.0);
+        let foam = smoothstep(0.72, 1.32, h + steep * 0.35);
+        let deep = vec3<f32>(0.012, 0.075, 0.21);
+        let swell = vec3<f32>(0.03, 0.38, 0.56);
+        let crest = vec3<f32>(0.86, 0.96, 1.00);
+        let c = mix(mix(deep, swell, t_h), crest, foam * 0.82);
+        col_vram[idx] = vec4<f32>(c.x, c.y, c.z, 1.0);
       }
     `;
 
@@ -211,7 +208,7 @@
       {
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
         dv.setUint32(0, N, true);
-        dv.setFloat32(16, 46.0, true);                      // calibrated wave height scale
+        dv.setFloat32(16, 26.0, true);                      // calibrated wave height scale
         dv.setFloat32(20, WORLD_SIZE / (N - 1), true);      // exact finite-diff grid spacing
         device.queue.writeBuffer(uBridge, 0, ab);
       }

@@ -59,13 +59,13 @@ Now bind `posGpuBuf` and `nrmGpuBuf` directly into your `wgnum` compute pass!
 
 ---
 
-## Rule 4: Beware WGSL `vec3<f32>` 16-Byte Padding!
+## Rule 4: Three.js `StorageBufferAttribute(itemSize = 3)` Is Silently Padded to `vec4<f32>`!
 
-In WGSL storage buffers, `array<vec3<f32>>` has a **16-byte stride (4 floats!)**, NOT 12 bytes (3 floats)! If you bind a Three.js `Float32Array` of `(x, y, z)` positions (`itemSize = 3`) directly to a WGSL `array<vec3<f32>>`, every vertex will be misaligned and explode across the screen!
+This is a **huge** gotcha verified directly in Three.js's `WebGPUBackend`:
+Even when you construct `new THREE.StorageBufferAttribute(arr, 3)` (`itemSize = 3` for `position`, `normal`, or `color`), Three.js **automatically expands the underlying WebGPU buffer to 4 floats (`vec4<f32>`, 16-byte stride)** to match WGSL's 16-byte `vec3` alignment!
 
-**Always choose one of these two safe layouts:**
-- **Option A (Recommended):** Pack vertex/particle storage buffers as **`vec4<f32>` (`itemSize = 4`: `[x, y, z, scalar_attr]`)** — 100% aligned for both WGSL AND Three.js `StorageBufferAttribute` (and you get a free 4th float for stress, temperature, population cluster, or brightness!).
-- **Option B:** Declare `array<f32>` in WGSL and index `pos[i * 3u + 0u..2u]` explicitly.
+- **NEVER** index a Three.js `StorageBufferAttribute(itemSize = 3)` in WGSL as `array<f32>` with `idx * 3u` — every 4th vertex will overwrite `x`/`z` instead of `y`, turning your mesh into a sawtooth waffle!
+- **ALWAYS** bind Three.js `itemSize = 3` (or `4`) `StorageBufferAttribute`s in WGSL as **`array<vec4<f32>>`** (`pos_vram[idx].y = h; nrm_vram[idx] = vec4<f32>(n, 0.0);`)!
 
 ---
 
