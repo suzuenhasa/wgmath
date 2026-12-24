@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>wgnum — Standalone Runnable Examples</title>
+  <style>
+    body { margin: 0; padding: 32px 24px; background: #0b0e17; color: #e6edf8; font-family: system-ui, -apple-system, sans-serif; line-height: 1.55; }
+    main { max-width: 860px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; background: linear-gradient(90deg, #66d9ff, #a78bfa); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    p.lead { color: #8b9bb8; margin: 0 0 24px; }
+    .grid { display: grid; gap: 14px; }
+    a.card { display: block; text-decoration: none; color: inherit; background: #131826; border: 1px solid #26314d; border-radius: 12px; padding: 16px 20px; transition: border-color .15s, transform .1s; }
+    a.card:hover { border-color: #66d9ff; transform: translateY(-1px); }
+    .tag { font-family: ui-monospace, monospace; font-size: 12px; color: #34d399; text-transform: uppercase; letter-spacing: .05em; }
+    h2 { margin: 4px 0 6px; font-size: 1.08rem; color: #e6edf8; }
+    .desc { margin: 0; color: #9aaac7; font-size: 0.92rem; }
+    footer { margin-top: 28px; color: #8b9bb8; font-size: 0.88rem; }
+    footer a { color: #66d9ff; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>wgnum — Runnable Standalone Examples</h1>
+    <p class="lead">Minimal, self-contained HTML+JS examples showing how to transform real scientific workloads onto WebGPU using <code>@suzuenhasa/wgnum</code>. View Source on any example to copy straight into your own app!</p>
+    <div class="grid">
+      <a class="card" href="./01_batched_tridiagonal_soa.html">
+        <div class="tag">01 &bull; wgSPARSE &bull; AoS &rarr; SoA Batching</div>
+        <h2>100,000 Simultaneous Tridiagonal Solves (<code>gtsv2</code>)</h2>
+        <p class="desc">Solves 100,000 independent 64-step Whittaker smoothing / diffusion systems in Structure-of-Arrays (SoA) layout and verifies accuracy against CPU FP64.</p>
+      </a>
+      <a class="card" href="./02_df64_high_precision_gemm.html">
+        <div class="tag">02 &bull; wgBLAS &bull; Auto-Canary df64 (~14.4 Digits)</div>
+        <h2>Standard <code>f32</code> vs. 14-Digit <code>df64</code> Matrix Multiply</h2>
+        <p class="desc">Runs the automatic FMA-canary probe (with Dekker fallback on unfused drivers) and compares <code>f32</code> vs <code>df64</code> on a catastrophic-cancellation matrix multiply.</p>
+      </a>
+      <a class="card" href="./03_fft_r2c_spectrogram.html">
+        <div class="tag">03 &bull; wgFFT &bull; Fused Single-Pass R2C &amp; C2R</div>
+        <h2>1,024 &times; 4096 Batched Real FFT &amp; Live Spectrogram</h2>
+        <p class="desc">Transforms 1,024 real chirp signals with <code>encodeFft1dR2C</code> + <code>encodeFft1dC2R</code>, verifies round-trip error, and draws the live spectrum.</p>
+      </a>
+      <a class="card" href="./04_sparse_sell32_spmv.html">
+        <div class="tag">04 &bull; wgSPARSE &bull; CUDA 12/13 SELL-32 Format</div>
+        <h2>262,144-Unknown 3D PDE Sparse Matrix-Vector Multiply</h2>
+        <p class="desc">Converts a 3D 7-point Laplacian from standard CSR to warp-coalesced <code>SELL-32</code> on host once, then runs <code>encodeSpmvSell</code> and checks exact parity.</p>
+      </a>
+      <a class="card" href="./05_threejs_webgpu_interop.html">
+        <div class="tag">05 &bull; Three.js WebGPURenderer &bull; Shared GPUDevice</div>
+        <h2>Three.js <code>WebGPURenderer</code> + <code>wgnum</code> Live 3D Spectral Wave Surface</h2>
+        <p class="desc">Shares one <code>GPUDevice</code> cleanly between <code>wgnum</code> (<code>wgFFT</code> 2D inverse spectral waves) and Three.js <code>WebGPURenderer</code> with interactive 3D orbit camera.</p>
+      </a>
+    </div>
+    <footer><a href="/">&larr; Back to the full 8-Showcase wgnum Arena</a></footer>
+  </main>
+</body>
+</html>

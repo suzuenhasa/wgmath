@@ -1,11 +1,14 @@
-// Zero-dependency Bun HTTP dev server for "The WebGPU Journey" Milestone 0
-// Serves web/ UI, /shaders/* WGSL sources, and /oracle.json (RTX 2070 CUDA ground truth).
+// Zero-dependency Bun HTTP dev server for `wgnum`
+// Serves web/ Live Arena, /examples/* runnable examples, /sdk/* ESM SDK,
+// /shaders/* WGSL sources, and /oracle.json (RTX 2070 CUDA ground truth).
 
 import { resolve, normalize } from "path";
 
 const ROOT = resolve(import.meta.dir, "..");
 const WEB_DIR = resolve(ROOT, "web");
 const SHADERS_DIR = resolve(ROOT, "shaders");
+const SDK_DIR = resolve(ROOT, "sdk");
+const EXAMPLES_DIR = resolve(ROOT, "examples");
 const ORACLE_JSON = resolve(ROOT, "benchmarks/cuda_oracle/rtx2070_oracle.json");
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -13,6 +16,7 @@ const PORT = Number(process.env.PORT ?? 8787);
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
+  ".ts": "text/plain; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".wgsl": "text/plain; charset=utf-8",
@@ -43,6 +47,12 @@ const server = Bun.serve({
       filePath = resolve(WEB_DIR, "index.html");
     } else if (pathname === "/oracle.json") {
       filePath = ORACLE_JSON;
+    } else if (pathname === "/examples" || pathname === "/examples/") {
+      filePath = resolve(EXAMPLES_DIR, "index.html");
+    } else if (pathname.startsWith("/examples/")) {
+      filePath = safeJoin(EXAMPLES_DIR, pathname.slice("/examples/".length));
+    } else if (pathname.startsWith("/sdk/")) {
+      filePath = safeJoin(SDK_DIR, pathname.slice("/sdk/".length));
     } else if (pathname.startsWith("/shaders/")) {
       filePath = safeJoin(SHADERS_DIR, pathname.slice("/shaders/".length));
     } else {
@@ -67,4 +77,4 @@ const server = Bun.serve({
   },
 });
 
-console.log(`[webgpu-journey] Serving Milestone 0 Arena on http://localhost:${server.port}`);
+console.log(`[wgnum] Serving Live Arena (/) & Standalone Examples (/examples/) on http://localhost:${server.port}`);

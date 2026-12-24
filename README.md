@@ -7,7 +7,9 @@ Built by `@suzuenhasa`.
 ### Documentation & Guides
 - **[Getting Started (`docs/GETTING_STARTED.md`)](docs/GETTING_STARTED.md)** — Runnable Browser JS/TS & Native Rust `wgpu` examples, NumPy/SciPy/CUDA cheat-sheet, and the 5 WebGPU gotchas.
 - **[Thinking in GPU (`docs/THINKING_IN_GPU.md`)](docs/THINKING_IN_GPU.md)** — **For scientists coming from CPU code (Python / SciPy / R / Fortran):** the 6 concrete transformations (AoS→SoA batching, Casorati SVD video stacking, selective `df64`, `SELL-32` & deadlock-free DAG level-sets, Top-$K$ subspace PCA, and VRAM residency) that turn sequential science loops into 50×–3,000× GPU speedups!
+- **[Three.js WebGPU Integration (`docs/THREEJS_INTEGRATION.md`)](docs/THREEJS_INTEGRATION.md)** — Shared `GPUDevice`, zero-copy VRAM interop, `vec3` 16-byte padding traps, and large-world precision rules for 3D scientific viewers.
 - **[Complete API & 52-Shader Reference (`docs/API_REFERENCE.md`)](docs/API_REFERENCE.md)** — Every JS SDK encoder, Rust host helper, and `.wgsl` shader catalog entry.
+- **[Standalone Runnable Examples (`examples/`)](examples/index.html)** — 5 minimal copy-pasteable HTML+JS examples (run via `bun run web/server.ts` → `http://localhost:8787/examples/`).
 
 ---
 
@@ -120,6 +122,7 @@ let sched = analyze_level_sets(rows, &l_row_ptr, &l_col_idx);
 ├── docs/                          # User guides, GPU mental models & CUDA parity specs
 │   ├── GETTING_STARTED.md         # Zero-to-working Browser JS/TS & Rust wgpu guide
 │   ├── THINKING_IN_GPU.md         # Scientist's guide: transforming CPU loops for GPUs
+│   ├── THREEJS_INTEGRATION.md     # Shared GPUDevice & zero-copy Three.js WebGPU guide
 │   ├── API_REFERENCE.md           # Full SDK, Rust & 52-shader lookup reference
 │   ├── WGSOLVER_PARITY_SPEC.md
 │   ├── WGSPARSE_PARITY_SPEC.md
@@ -133,6 +136,7 @@ let sched = analyze_level_sets(rows, &l_row_ptr, &l_col_idx);
 │   └── demos/                     # svd_video_denoiser, fft_spectral_lab, hair_gtsv2, fluid_sparse, orbital_fit, softbody
 ├── sdk/                           # Zero-dependency Browser/Bun ESM + TypeScript SDK + tests
 ├── rust/                          # Native Rust crate sharing ../shaders + naga WGSL validator tests
+├── examples/                      # 5 minimal runnable standalone HTML+JS examples (incl. Three.js WebGPU!)
 ├── web/                           # Zero-dependency Bun interactive 8-showcase benchmark & demo arena
 └── benchmarks/                    # Real RTX 2070 CUDA oracle (28 baselines) + verified WebGPU M0–M6 JSONs
 ```

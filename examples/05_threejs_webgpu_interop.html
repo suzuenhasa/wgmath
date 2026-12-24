@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>wgnum Example 05 — Three.js WebGPURenderer + wgnum Shared GPUDevice</title>
+  <style>
+    body { margin: 0; background: #070b14; color: #e6edf8; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud {
+      position: fixed; top: 14px; left: 14px; z-index: 10;
+      background: rgba(13, 18, 32, 0.86); border: 1px solid #26314d; border-radius: 12px;
+      padding: 12px 16px; max-width: 410px; backdrop-filter: blur(8px);
+    }
+    #hud h1 { margin: 0 0 4px; font-size: 1rem; color: #66d9ff; }
+    #hud p { margin: 0 0 8px; font-size: 0.84rem; color: #9aaac7; line-height: 1.45; }
+    #hud code { color: #34d399; }
+    #stat { font-family: ui-monospace, monospace; font-size: 0.8rem; color: #fde047; }
+    #hud a { color: #66d9ff; font-size: 0.82rem; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.webgpu.js",
+        "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.webgpu.js",
+        "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.tsl.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <a href="./">&larr; All Examples</a>
+    <h1>05 &bull; Three.js <code>WebGPURenderer</code> + <code>wgnum</code></h1>
+    <p>Shares <strong>one single <code>GPUDevice</code></strong> between <code>wgnum</code> (running real 2D <code>wgFFT</code> inverse Phillips ocean waves every frame!) and Three.js <code>WebGPURenderer</code>. Drag to orbit, scroll to zoom!</p>
+    <div id="stat">Initializing shared WebGPU device &amp; Three.js...</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three/webgpu";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { requestOptimalDevice, createWgNum } from "/sdk/index.js";
+
+    const stat = document.getElementById("stat");
+
+    async function main() {
+      // ======================================================================
+      // RULE #1: Acquire ONE optimal GPUDevice with wgnum, and pass it straight
+      //          into Three.js `WebGPURenderer({ device })`!
+      //          NEVER let Three.js create a second GPUDevice!
+      // ======================================================================
+      const { device } = await requestOptimalDevice();
+      const wg = createWgNum(device, { shaderBaseUrl: "/shaders" });
+
+      const renderer = new THREE.WebGPURenderer({ device, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      document.body.appendChild(renderer.domElement);
+      await renderer.init();
+
+      // Three.js scene, camera, lighting & OrbitControls
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x060b16);
+      scene.fog = new THREE.FogExp2(0x060b16, 0.012);
+
+      const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 200);
+      camera.position.set(22, 16, 26);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+
+      scene.add(new THREE.HemisphereLight(0x88ccff, 0x0b1a30, 0.9));
+      const sun = new THREE.DirectionalLight(0xffe9c4, 2.2);
+      sun.position.set(24, 30, 14);
+      scene.add(sun);
+
+      // 128 x 128 dynamic wave surface rendered by Three.js, driven by wgnum 2D wgFFT!
+      const N = 128;
+      const geo = new THREE.PlaneGeometry(34, 34, N - 1, N - 1);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x0ea5e9,
+        roughness: 0.22,
+        metalness: 0.18,
+        flatShading: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      scene.add(mesh);
+
+      // Subtle wireframe grid underneath for 3D depth perception
+      const grid = new THREE.GridHelper(40, 20, 0x1e3a5f, 0x122238);
+      grid.position.y = -3.2;
+      scene.add(grid);
+
+      // Pre-allocate wgnum 2D wgFFT GPU buffers ONCE on the shared device!
+      const bytes = N * N * 8; // complex vec2<f32>
+      const pipeOcean = await wg.getPipeline("demos", "fft_lab", "gen_ocean_spectrum");
+      const uLab = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const bufSpec = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE });
+      const bufTmp1 = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE });
+      const bufTmp2 = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE });
+      const bufOut  = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+      const rdBuf   = device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const bgOcean = device.createBindGroup({
+        layout: pipeOcean.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uLab } }, { binding: 1, resource: { buffer: bufSpec } }],
+      });
+
+      let simTime = 0;
+      let frameCount = 0;
+      let tLast = performance.now();
+      let mapping = false;
+
+      window.addEventListener("resize", () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      async function stepFftHeightfield() {
+        if (mapping) return;
+        mapping = true;
+        simTime += 0.032;
+
+        // 1. Update Phillips wave spectrum uniform
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, N, true); dv.setUint32(4, 0, true);
+        dv.setFloat32(16, simTime, true);
+        dv.setFloat32(20, 22.0, true); // wind speed m/s
+        dv.setFloat32(24, 0.6, true);  // wind direction rad
+        dv.setFloat32(28, 32.0, true); // amplitude
+        device.queue.writeBuffer(uLab, 0, ab);
+
+        // 2. Encode Phillips spectrum + full 2D Inverse wgFFT in ONE command buffer!
+        const enc = device.createCommandEncoder();
+        const p = enc.beginComputePass();
+        p.setPipeline(pipeOcean); p.setBindGroup(0, bgOcean);
+        p.dispatchWorkgroups(N / 16, N / 16); p.end();
+
+        const u1 = await wg.fft.encodeFft1dC2C(enc, { n: N, batch: N, input: bufSpec, output: bufTmp1, inverse: true, scale: 1 / N });
+        const u2 = await wg.fft.encodeTranspose2d(enc, { H: N, W: N, input: bufTmp1, output: bufTmp2 });
+        const u3 = await wg.fft.encodeFft1dC2C(enc, { n: N, batch: N, input: bufTmp2, output: bufTmp1, inverse: true, scale: 1 / N });
+        const u4 = await wg.fft.encodeTranspose2d(enc, { H: N, W: N, input: bufTmp1, output: bufOut });
+        enc.copyBufferToBuffer(bufOut, 0, rdBuf, 0, bytes);
+        device.queue.submit([enc.finish()]);
+        u1.destroy(); u2.destroy(); u3.destroy(); u4.destroy();
+
+        // Update mesh vertices (for zero-readback massive meshes, bind StorageBufferAttribute directly — see docs/THREEJS_INTEGRATION.md!)
+        await rdBuf.mapAsync(GPUMapMode.READ);
+        const heights = new Float32Array(rdBuf.getMappedRange());
+        const pos = geo.attributes.position;
+        for (let i = 0; i < N * N; i++) pos.setY(i, heights[i * 2] * 35.0);
+        rdBuf.unmap();
+        pos.needsUpdate = true;
+        geo.computeVertexNormals();
+        mapping = false;
+      }
+
+      function animate() {
+        requestAnimationFrame(animate);
+        stepFftHeightfield();
+        controls.update();
+        renderer.render(scene, camera);
+        frameCount++;
+        const now = performance.now();
+        if (now - tLast >= 500) {
+          const fps = (frameCount * 1000) / (now - tLast);
+          stat.textContent = `Shared GPUDevice ACTIVE · 128×128 2D wgFFT + Three.js WebGPU · ${fps.toFixed(1)} FPS`;
+          frameCount = 0; tLast = now;
+        }
+      }
+      animate();
+    }
+
+    main().catch((e) => { stat.textContent = `Error: ${e.message}`; console.error(e); });
+  </script>
+</body>
+</html>

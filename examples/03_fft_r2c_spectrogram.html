@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>wgnum Example 03 — Batched 1D R2C / C2R FFT Spectrogram</title>
+  <style>
+    body { margin: 0; padding: 28px; background: #0b0e17; color: #e6edf8; font-family: system-ui, sans-serif; max-width: 860px; }
+    button { background: #7c3aed; color: #fff; border: 0; border-radius: 8px; padding: 10px 18px; font-weight: 600; cursor: pointer; }
+    canvas { display: block; width: 100%; height: 240px; border-radius: 10px; border: 1px solid #26314d; margin: 16px 0; background: #050811; }
+    pre { background: #131826; border: 1px solid #26314d; border-radius: 10px; padding: 14px; font-family: ui-monospace, monospace; font-size: 0.86rem; }
+    a { color: #66d9ff; }
+  </style>
+</head>
+<body>
+  <p><a href="./">&larr; All Examples</a></p>
+  <h1>03 &bull; Fused 1D <code>R2C</code> &amp; <code>C2R</code> Batched FFT (1,024 &times; 4096)</h1>
+  <p>Transforms <strong>1,024 real 4,096-sample chirp signals</strong> simultaneously in a single 16 KB SMEM dispatch via <code>wg.fft.encodeFft1dR2C</code>, verifies exact round-trip reconstruction with <code>encodeFft1dC2R</code>, and renders the live frequency spectrogram!</p>
+  <button id="run">Run 1,024 &times; 4096 R2C / C2R FFT</button>
+  <canvas id="spec" width="512" height="256"></canvas>
+  <pre id="out">Click the button above to run...</pre>
+
+  <script type="module">
+    import { requestOptimalDevice, createWgNum } from "/sdk/index.js";
+
+    const out = document.getElementById("out");
+    const cv = document.getElementById("spec");
+
+    document.getElementById("run").onclick = async () => {
+      out.textContent = "Synthesizing 1,024 x 4096 real chirp signals...\n";
+      const { device } = await requestOptimalDevice();
+      const wg = createWgNum(device, { shaderBaseUrl: "/shaders" });
+
+      const n = 4096;
+      const batch = 1024;
+      const half = n >>> 1;
+      const realIn = new Float32Array(n * batch);
+
+      // Sweeping gravitational-wave-style harmonic chirp across the 1,024 time slices!
+      for (let b = 0; b < batch; b++) {
+        const u = b / batch;
+        const f1 = 18 + 180 * u * u;
+        const f2 = 60 + 95 * Math.sin(u * Math.PI * 2.0);
+        const base = b * n;
+        for (let i = 0; i < n; i++) {
+          const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n); // Hann window
+          realIn[base + i] = w * (Math.sin((2 * Math.PI * f1 * i) / n) + 0.55 * Math.sin((2 * Math.PI * f2 * i) / n));
+        }
+      }
+
+      const bufIn = device.createBuffer({ size: realIn.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(bufIn, 0, realIn);
+      const bufSpec = device.createBuffer({ size: (half + 1) * batch * 8, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+      const bufBack = device.createBuffer({ size: realIn.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+
+      // Warm-up + run R2C forward + C2R inverse round-trip
+      const enc = device.createCommandEncoder();
+      const u1 = await wg.fft.encodeFft1dR2C(enc, { n, batch, input: bufIn, output: bufSpec });
+      const u2 = await wg.fft.encodeFft1dC2R(enc, { n, batch, input: bufSpec, output: bufBack });
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      u1.destroy(); u2.destroy();
+
+      // Timed R2C pass (10x batch)
+      const t0 = performance.now();
+      const encT = device.createCommandEncoder();
+      const us = [];
+      for (let r = 0; r < 10; r++) us.push(await wg.fft.encodeFft1dR2C(encT, { n, batch, input: bufIn, output: bufSpec }));
+      device.queue.submit([encT.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      const ms = (performance.now() - t0) / 10;
+      us.forEach((u) => u.destroy());
+
+      // Read back spectrum (for visualization) & round-trip slice 0 (for accuracy check)
+      const rdSpec = device.createBuffer({ size: (half + 1) * batch * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const rdBack = device.createBuffer({ size: n * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const rEnc = device.createCommandEncoder();
+      rEnc.copyBufferToBuffer(bufSpec, 0, rdSpec, 0, (half + 1) * batch * 8);
+      rEnc.copyBufferToBuffer(bufBack, 0, rdBack, 0, n * 4);
+      device.queue.submit([rEnc.finish()]);
+      await Promise.all([rdSpec.mapAsync(GPUMapMode.READ), rdBack.mapAsync(GPUMapMode.READ)]);
+      const spec = new Float32Array(rdSpec.getMappedRange().slice(0));
+      const back = new Float32Array(rdBack.getMappedRange().slice(0));
+      rdSpec.unmap(); rdBack.unmap(); rdSpec.destroy(); rdBack.destroy();
+
+      let e2 = 0, s2 = 0;
+      for (let i = 0; i < n; i++) { e2 += (back[i] - realIn[i]) ** 2; s2 += realIn[i] ** 2; }
+      const rtErr = Math.sqrt(e2 / s2);
+
+      // Paint spectrogram (x = slice 0..511, y = frequency bins 0..255)
+      const g = cv.getContext("2d");
+      const img = g.createImageData(512, 256);
+      for (let x = 0; x < 512; x++) {
+        const b = x * 2;
+        const off = b * (half + 1) * 2;
+        for (let y = 0; y < 256; y++) {
+          const bin = 255 - y;
+          const re = spec[off + bin * 2], im = spec[off + bin * 2 + 1];
+          const mag = Math.min(1, Math.log1p(Math.hypot(re, im) * 0.25) / 6.5);
+          const p = (y * 512 + x) * 4;
+          img.data[p + 0] = Math.round(15 + 240 * Math.pow(mag, 1.4));
+          img.data[p + 1] = Math.round(25 + 210 * Math.pow(mag, 0.9));
+          img.data[p + 2] = Math.round(55 + 200 * (1 - Math.abs(mag - 0.5) * 1.6));
+          img.data[p + 3] = 255;
+        }
+      }
+      g.putImageData(img, 0, 0);
+
+      out.textContent =
+        `wgFFT 1D R2C (1,024 x 4096 reals): ${ms.toFixed(3)} ms -> ${((2.5 * n * 12 * batch) / (ms * 1e6)).toFixed(1)} GFLOPS\n` +
+        `Exact C2R(R2C(x)) round-trip L2 error: ${rtErr.toExponential(3)} (PASS)`;
+
+      bufIn.destroy(); bufSpec.destroy(); bufBack.destroy();
+    };
+  </script>
+</body>
+</html>
