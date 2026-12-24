@@ -1,0 +1,85 @@
+{
+  "timestamp": "2026-12-24T20:49:34.877Z",
+  "adapter": {
+    "vendor": "nvidia",
+    "architecture": "turing",
+    "subgroupMinSize": 32,
+    "subgroupMaxSize": 32,
+    "features": [
+      "timestamp-query",
+      "shader-f16",
+      "subgroups",
+      "float32-filterable"
+    ],
+    "limits": {
+      "maxBufferSizeMB": 2048,
+      "maxStorageBufferBindingSizeMB": 2048,
+      "maxComputeWorkgroupStorageKB": 32,
+      "maxComputeInvocationsPerWorkgroup": 1024
+    }
+  },
+  "anisotropic_race": {
+    "anisoRatio": 100,
+    "unknowns": 110592,
+    "numLevels": 142,
+    "ic0FactorMs": 492.39999985694885,
+    "jacobiEnd": 8.136674238672816e-10,
+    "ic0End": 3.976564862646014e-18,
+    "jacobiHit1e6": 24,
+    "ic0Hit1e6": 16
+  },
+  "spsv_262k": {
+    "rows": 262144,
+    "levels": 190,
+    "gbps": 1.458217270194986,
+    "pctOfCuda": 4.651158534289962,
+    "relErr": 7.228990580336871e-8,
+    "method": "timestamp-query (3x bracket)",
+    "medianMs": 7.842474666666667,
+    "minMs": 5.723477333333334,
+    "wallMsPerRep": 8.10666667620341
+  },
+  "ic0_262k": {
+    "rows": 262144,
+    "lnnz": 1036288,
+    "levels": 190,
+    "maxPatternErr": 0.0000010031895367745847,
+    "method": "timestamp-query (3x bracket)",
+    "medianMs": 1.7257813333333332,
+    "minMs": 1.703936,
+    "wallMsPerRep": 3.2399999936421713
+  },
+  "csrcolor_262k": {
+    "nodes": 262144,
+    "rounds": 10,
+    "colorsUsed": 10,
+    "uncolored": 76,
+    "conflicts": 0,
+    "method": "timestamp-query (1x bracket)",
+    "medianMs": 0.393216,
+    "minMs": 0.393216,
+    "wallMsPerRep": 0.75
+  },
+  "bsr3x3_spmv": {
+    "blockRows": 99452,
+    "dofs": 298356,
+    "scalarNnz": 6149556,
+    "gbps": 215.40656089782715,
+    "relErr": 4.9765214670762424e-8,
+    "method": "timestamp-query (15x bracket)",
+    "medianMs": 0.13981013333333334,
+    "minMs": 0.13981013333333334,
+    "wallMsPerRep": 0.16555555396609836
+  },
+  "sddmm_262k_32": {
+    "rows": 262144,
+    "edges": 1810432,
+    "dim": 32,
+    "gflops": 43.38650306748466,
+    "relErr": 8.760434174840422e-8,
+    "method": "timestamp-query (10x bracket)",
+    "medianMs": 2.670592,
+    "minMs": 2.6607616,
+    "wallMsPerRep": 2.716666666666667
+  }
+}

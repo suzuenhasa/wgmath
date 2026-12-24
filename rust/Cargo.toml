@@ -1,0 +1,12 @@
+[package]
+name = "wgmath"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["@suzuenhasa"]
+description = "Cross-vendor pure-WGSL GPU math library (wgSOLVER, wgSPARSE, wgBLAS-core, hardware-FMA df64, deadlock-free scan & radix sort) shared with WebGPU browsers and native wgpu."
+
+[dependencies]
+
+[dev-dependencies]
+naga = { version = "24", features = ["wgsl-in"] }

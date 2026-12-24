@@ -1,0 +1,63 @@
+{
+  "timestamp": "2026-12-24T21:04:55.239Z",
+  "adapter": {
+    "vendor": "nvidia",
+    "architecture": "turing",
+    "subgroupMinSize": 32,
+    "subgroupMaxSize": 32,
+    "features": [
+      "timestamp-query",
+      "shader-f16",
+      "subgroups",
+      "float32-filterable"
+    ],
+    "limits": {
+      "maxBufferSizeMB": 2048,
+      "maxStorageBufferBindingSizeMB": 2048,
+      "maxComputeWorkgroupStorageKB": 32,
+      "maxComputeInvocationsPerWorkgroup": 1024
+    }
+  },
+  "geqrf_1024": {
+    "n": 1024,
+    "gflops": 23.4266309204647,
+    "pctOfCuda": null,
+    "relErr": 8.117955689035379e-8,
+    "method": "timestamp-query",
+    "medianMs": 61.11232,
+    "minMs": 37.748736,
+    "wallMsPerRep": 66.17500001192093
+  },
+  "geqrf_2048": {
+    "n": 2048,
+    "gflops": 66.98454069247477,
+    "pctOfCuda": 7.156192784516276,
+    "relErr": 1.105897006291604e-7,
+    "method": "timestamp-query",
+    "medianMs": 170.983424,
+    "minMs": 157.417472,
+    "wallMsPerRep": 169.07499998807907
+  },
+  "bicgstab_262k": {
+    "unknowns": 262144,
+    "iters": 75,
+    "msPerIter": 0.3254954666666667,
+    "relRes": 0.01987249357148799,
+    "relSolErr": 0.0333075396651512,
+    "method": "timestamp-query",
+    "medianMs": 24.41216,
+    "minMs": 23.330816,
+    "wallMsPerRep": 26.350000023841858
+  },
+  "radix_sort_4m_kv": {
+    "pairs": 4194304,
+    "mKeysPerSec": 168.86543535620052,
+    "exact": true,
+    "orderErrors": 0,
+    "payloadErrors": 0,
+    "method": "timestamp-query",
+    "medianMs": 24.838144,
+    "minMs": 23.134208,
+    "wallMsPerRep": 25.459999990463256
+  }
+}

@@ -1,0 +1,67 @@
+// ============================================================================
+// @suzuenhasa/wgmath — Canonical WGSL Shader Manifest (40 Verified .wgsl Files)
+// Single source of truth shared between Browser TS/JS SDK and Rust `wgpu` crate!
+// ============================================================================
+
+export const SHADER_MANIFEST = {
+  core: {
+    df64:             { path: "core/df64.wgsl",             entryPoints: [], library: true },
+    df64_canary:      { path: "core/df64_canary.wgsl",      entryPoints: ["main"], prepend: ["core/df64.wgsl"] },
+    stream_copy:      { path: "core/stream_copy.wgsl",      entryPoints: ["main"] },
+    exclusive_scan:   { path: "core/exclusive_scan_u32.wgsl", entryPoints: ["scan_local", "add_offsets"] },
+    radix_sort_kv:    { path: "core/radix_sort_u32.wgsl",   entryPoints: ["radix_hist", "radix_scatter"] },
+  },
+  blas: {
+    level1_vec:       { path: "blas/level1_vec.wgsl",       entryPoints: ["axpy_main", "dot_df64_pass1"] },
+    sgemm_naive:      { path: "blas/sgemm_v0_naive.wgsl",   entryPoints: ["main"] },
+    sgemm_nn:         { path: "blas/sgemm_v2_tiled.wgsl",   entryPoints: ["main"] },
+    sgemm_nt:         { path: "blas/sgemm_nt_tiled.wgsl",   entryPoints: ["main"] },
+    df64_gemm:        { path: "blas/df64_gemm.wgsl",        entryPoints: ["main"] },
+    ssyrk_lower:      { path: "blas/ssyrk_lower.wgsl",      entryPoints: ["main"] },
+    strsm_rlt_diag:   { path: "blas/strsm_rlt_diag.wgsl",   entryPoints: ["main"] },
+  },
+  solver: {
+    polar3x3_batched: { path: "solver/polar3x3_batched.wgsl", entryPoints: ["main"] },
+    potrf_batched_16: { path: "solver/potrf_batched_16.wgsl", entryPoints: ["main"] },
+    syevj_batched_16: { path: "solver/syevj_batched_16.wgsl", entryPoints: ["main"] },
+    gesvdj_batched_16:{ path: "solver/gesvdj_batched_16.wgsl", entryPoints: ["main"] },
+    potrf_diag_64:    { path: "solver/potrf_diag_64.wgsl",    entryPoints: ["main"] },
+    getrf_panel_64:   { path: "solver/getrf_panel_64.wgsl",   entryPoints: ["main"] },
+    laswp_rows:       { path: "solver/laswp_rows.wgsl",       entryPoints: ["main"] },
+    strsm_lln_unit_64:{ path: "solver/strsm_lln_unit_64.wgsl", entryPoints: ["main"] },
+    geqrf_panel_32:   { path: "solver/geqrf_panel_32.wgsl",   entryPoints: ["main"] },
+    qr_apply_tw:      { path: "solver/qr_apply_tw.wgsl",      entryPoints: ["main"] },
+  },
+  sparse: {
+    spmv_csr:         { path: "sparse/spmv_csr.wgsl",       entryPoints: ["spmv_csr_scalar", "spmv_csr_vec8"] },
+    spmv_sell:        { path: "sparse/spmv_sell.wgsl",      entryPoints: ["main"] },
+    spmm_csr:         { path: "sparse/spmm_csr.wgsl",       entryPoints: ["main"] },
+    gtsv_batched_64:  { path: "sparse/gtsv_batched_64.wgsl",entryPoints: ["main"] },
+    pcg_ops:          { path: "sparse/pcg_ops.wgsl",        entryPoints: ["pcg_init", "pcg_reduce_init", "pcg_dot_pap", "pcg_reduce_pap", "pcg_update_xr_dot", "pcg_reduce_rz_beta", "pcg_update_p", "pcg_update_xr_only", "pcg_dot_rz_rr_only", "pcg_init_from_z"] },
+    bicgstab_ops:     { path: "sparse/bicgstab_ops.wgsl",   entryPoints: ["bicg_dot_r0r", "bicg_reduce_rho_beta", "bicg_update_p", "bicg_dot_r0v", "bicg_reduce_alpha", "bicg_compute_s", "bicg_dot_ts_tt", "bicg_reduce_omega", "bicg_update_xr_norm", "bicg_reduce_rnorm"] },
+    spsv_levelset:    { path: "sparse/spsv_levelset.wgsl",  entryPoints: ["spsv_lower", "spsv_upper"] },
+    ic0_levelset:     { path: "sparse/ic0_levelset.wgsl",   entryPoints: ["ic0_level_step", "transpose_l_to_u"] },
+    csrcolor_jp:      { path: "sparse/csrcolor_jp.wgsl",    entryPoints: ["main"] },
+    spmv_bsr3x3:      { path: "sparse/spmv_bsr3x3.wgsl",    entryPoints: ["main"] },
+    sddmm_csr:        { path: "sparse/sddmm_csr.wgsl",      entryPoints: ["main"] },
+  },
+  demos: {
+    orbital_fit:      { path: "demos/orbital_fit_showcase.wgsl", entryPoints: ["main"], prepend: ["core/df64.wgsl"] },
+    softbody_sim:     { path: "demos/softbody_corotational.wgsl", entryPoints: ["compute_elements", "integrate_nodes"] },
+    softbody_render:  { path: "demos/softbody_render.wgsl", entryPoints: ["vs_main", "fs_main"], render: true },
+    fluid_sim:        { path: "demos/fluid_sparse.wgsl",    entryPoints: ["advect_and_splat", "compute_divergence", "poisson_rb_sor", "project_velocity"] },
+    fluid_render:     { path: "demos/fluid_render.wgsl",    entryPoints: ["vs_main", "fs_main"], render: true },
+    hair_gtsv2:       { path: "demos/hair_gtsv2.wgsl",      entryPoints: ["main"] },
+    hair_render:      { path: "demos/hair_render.wgsl",     entryPoints: ["vs_hair", "fs_hair", "vs_sphere", "fs_sphere"], render: true },
+  },
+};
+
+export function listAllShaders() {
+  const out = [];
+  for (const [group, entries] of Object.entries(SHADER_MANIFEST)) {
+    for (const [name, meta] of Object.entries(entries)) {
+      out.push({ group, name, ...meta });
+    }
+  }
+  return out;
+}

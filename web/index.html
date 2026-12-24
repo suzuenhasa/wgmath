@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The WebGPU Journey — Live Arena (wgSPARSE + wgSOLVER + wgBLAS-core + df64)</title>
+  <style>
+    :root {
+      --bg: #0b0e17;
+      --panel: #131826;
+      --panel-2: #192033;
+      --border: #26314d;
+      --text: #e6edf8;
+      --muted: #8b9bb8;
+      --accent: #66d9ff;
+      --accent-2: #a78bfa;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 22px 64px;
+      background: radial-gradient(circle at 15% -10%, #172342 0%, var(--bg) 52%);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1200px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+      margin-bottom: 18px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.75rem;
+      letter-spacing: -0.02em;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .subtitle { margin: 4px 0 0; color: var(--muted); font-size: 0.94rem; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+      font-family: var(--sans);
+      font-weight: 600;
+      font-size: 0.9rem;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      padding: 10px 16px;
+      cursor: pointer;
+      transition: transform 0.08s ease, filter 0.15s ease, border-color 0.15s ease;
+    }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb, #7c3aed);
+      color: #fff;
+      border-color: #60a5fa;
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.12); }
+    .btn-emerald {
+      background: linear-gradient(135deg, #059669, #0284c7);
+      color: #fff;
+      border-color: #34d399;
+    }
+    .btn-emerald:hover:not(:disabled) { filter: brightness(1.12); }
+    .btn-secondary { background: var(--panel-2); color: var(--text); }
+    .btn-secondary:hover:not(:disabled) { border-color: var(--accent); }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .tab-btn {
+      background: var(--panel);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 8px 16px;
+      border-radius: 9px;
+      font-size: 0.88rem;
+    }
+    .tab-btn.active {
+      background: var(--panel-2);
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
+    }
+    .card.highlight {
+      border-color: rgba(102, 217, 255, 0.45);
+      box-shadow: 0 0 28px rgba(56, 189, 248, 0.08);
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 1.08rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .lead { margin: 0 0 14px; color: var(--muted); font-size: 0.9rem; }
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--muted);
+    }
+    .badge.ok { color: var(--green); border-color: rgba(52,211,153,0.45); background: rgba(52,211,153,0.12); }
+    .badge.warn { color: var(--amber); border-color: rgba(251,191,36,0.45); background: rgba(251,191,36,0.12); }
+    .badge.err { color: var(--red); border-color: rgba(248,113,113,0.45); background: rgba(248,113,113,0.12); }
+    .badge.gold { color: #fde047; border-color: rgba(250,204,21,0.55); background: rgba(250,204,21,0.14); }
+
+    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 10px; }
+    .kv {
+      background: var(--panel-2);
+      border: 1px solid rgba(255,255,255,0.05);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .kv .k { font-size: 0.73rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kv .v { font-family: var(--mono); font-size: 0.92rem; margin-top: 3px; word-break: break-word; }
+
+    .bench-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .bench-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .bench-title { font-weight: 700; font-size: 0.96rem; }
+    .big-num { font-family: var(--mono); font-size: 1.55rem; font-weight: 700; color: var(--accent); margin: 3px 0; }
+    .big-num.green { color: var(--green); }
+    .big-num.red { color: var(--red); }
+    .meta { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); }
+
+    .bar-row { margin: 10px 0; }
+    .bar-label { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 0.83rem; margin-bottom: 4px; }
+    .bar-track {
+      height: 14px;
+      background: #090d18;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .fill-cpu { background: linear-gradient(90deg, #ef4444, #f97316); }
+    .fill-naive { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+    .fill-wg { background: linear-gradient(90deg, #38bdf8, #34d399); }
+    .fill-cuda { background: linear-gradient(90deg, #8b5cf6, #ec4899); }
+
+    .slider-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+    }
+    .slider-bar input[type="range"] { flex: 1; min-width: 180px; accent-color: var(--accent); }
+    canvas#orbital-canvas {
+      width: 100%;
+      height: 290px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      display: block;
+      margin-bottom: 12px;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    td.num, th.num { text-align: right; font-family: var(--mono); }
+    td.mono { font-family: var(--mono); }
+
+    #log {
+      font-family: var(--mono);
+      font-size: 0.79rem;
+      background: #070a12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      max-height: 210px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      color: #cbd5e1;
+    }
+    .status-line { font-family: var(--mono); font-size: 0.86rem; color: var(--accent); margin-bottom: 14px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>The WebGPU Journey — Live Arena</h1>
+        <p class="subtitle">Native Dawn/DX12 WebGPU vs. Real RTX 2070 CUDA Ground Truth (<code>wgBLAS-core</code> &bull; <code>df64</code> &bull; <code>wgSOLVER</code> &bull; <code>wgSPARSE</code>)</p>
+      </div>
+      <div class="actions">
+        <button id="btn-run-m5" class="btn-primary" disabled>Run Milestone 5 (QR / BiCGSTAB / Sort)</button>
+        <button id="btn-copy-m5" class="btn-secondary" disabled>Copy M5 JSON</button>
+        <button id="btn-run-m4" class="btn-emerald" disabled>Run M4</button>
+        <button id="btn-run-m3" class="btn-secondary" disabled>M3</button>
+        <button id="btn-run-m2" class="btn-secondary" disabled>M2</button>
+      </div>
+    </header>
+
+    <div id="status" class="status-line">Initializing WebGPU adapter &amp; loading RTX 2070 CUDA oracle...</div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="pane-m5">Milestone 5: 8k Hair &amp; Fur (gtsv2) + QR / BiCGSTAB / Sort</button>
+      <button class="tab-btn" data-tab="pane-m4">M4: IC(0) / SpSV / BSR</button>
+      <button class="tab-btn" data-tab="pane-m3">M3: 295k HD Fluid + wgSPARSE</button>
+      <button class="tab-btn" data-tab="pane-m2">M2: wgSOLVER</button>
+      <button class="tab-btn" data-tab="pane-m1">M1: wgBLAS + df64</button>
+      <button class="tab-btn" data-tab="pane-hw">GPU &amp; CUDA Oracle</button>
+    </div>
+
+    <!-- ======================= TAB M5: MILESTONE 5 (HAIR/FUR + FINAL PARITY) ======================= -->
+    <div id="pane-m5" class="tab-pane active">
+      <div class="card highlight">
+        <h2>
+          <span>Showcase F — Live 3D Hair &amp; Fur Arena: 8,192 Strands (262,144 Vertices) via <code>wgSPARSE gtsv2</code></span>
+          <span id="hair-badge" class="badge ok">wgSPARSE gtsv2: SILKY ZERO-STRETCH</span>
+        </h2>
+        <p class="lead">
+          <strong>Grab &amp; whip the 3D head around with your mouse</strong> (or leave Auto-Shake ON)! Every frame solves <strong>8,192 coupled 32-segment implicit tridiagonal systems</strong> with 3D Kajiya-Kay anisotropic sheen.
+          Flip between <strong>Our <code>wgSPARSE gtsv2</code> Solver</strong> and <strong>How Normal WebGPU Is Stuck Without a Solver</strong> (melting rubber taffy vs. instant CFL explosion!!)!
+        </p>
+
+        <div class="slider-bar">
+          <button id="btn-hair-imp" class="btn-emerald" style="padding: 7px 13px;">🚀 wgSPARSE gtsv2 (Implicit)</button>
+          <button id="btn-hair-soft" class="btn-secondary" style="padding: 7px 13px;">🫠 Normal WebGPU: Soft Springs</button>
+          <button id="btn-hair-stiff" class="btn-secondary" style="padding: 7px 13px;">💥 Normal WebGPU: Stiff (Explodes!)</button>
+          <button id="btn-hair-cpu" class="btn-secondary" style="padding: 7px 13px;">🐢 CPU JS Implicit</button>
+        </div>
+
+        <div class="slider-bar" style="margin-top: -6px;">
+          <button id="btn-hair-mane" class="btn-primary" style="padding: 6px 12px;">💇 Flowing Hair Mane</button>
+          <button id="btn-hair-fur" class="btn-secondary" style="padding: 6px 12px;">🦁 Plush Fur Ball</button>
+          <button id="btn-hair-shake" class="btn-secondary" style="padding: 6px 12px;">🌪️ Auto-Shake: ON</button>
+          <button id="btn-hair-wind" class="btn-secondary" style="padding: 6px 12px;">💨 Wind: ON</button>
+          <button id="btn-hair-reset" class="btn-secondary" style="padding: 6px 12px;">↻ Reset Groom</button>
+          <span id="hair-stretch" class="badge ok">Stretch: —</span>
+          <span id="hair-fps" class="badge ok">FPS: —</span>
+          <span id="hair-ms" class="badge">Solve: —</span>
+        </div>
+
+        <canvas id="hair-canvas" style="width: 100%; height: 420px; border-radius: 10px; border: 1px solid var(--border); display: block; cursor: grab; touch-action: none;"></canvas>
+      </div>
+
+      <div class="card highlight">
+        <h2>
+          <span>Milestone 5A — Final Tier-1 Parity Suite (Blocked Householder QR + Non-Sym BiCGSTAB + 4M Radix Sort)</span>
+          <span id="m5-badge" class="badge">Click "Run Milestone 5 (QR / BiCGSTAB / Sort)"</span>
+        </h2>
+        <p class="lead">
+          Knocking out every remaining core parity milestone: <strong>Blocked Compact-WY Householder QR (<code>geqrf</code> 1024 &amp; 2048)</strong> completing the dense <code>wgSOLVER</code> trinity, <strong>Non-Symmetric 3D Convection-Diffusion <code>BiCGSTAB</code> (262k unknowns, <code>df64</code> dots)</strong>, and <strong>100% Deadlock-Free 4-Bit LSD GPU Radix Sort (4.19M KV pairs)</strong>!
+        </p>
+
+        <div class="grid-3">
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">Blocked QR geqrf (2048&times;2048)</span>
+              <span id="m5-qr-pct" class="badge">—</span>
+            </div>
+            <div id="m5-qr-val" class="big-num">—</div>
+            <div id="m5-qr-meta" class="meta">Target cuSOLVER: 936 GFLOPS (12.24 ms)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">Non-Sym BiCGSTAB (262k PDE)</span>
+              <span id="m5-bicg-badge" class="badge">—</span>
+            </div>
+            <div id="m5-bicg-val" class="big-num green">—</div>
+            <div id="m5-bicg-meta" class="meta">3D Convection-Diffusion (A &ne; A&sup1;, df64 dots!)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">Deadlock-Free Radix Sort KV</span>
+              <span id="m5-sort-badge" class="badge">—</span>
+            </div>
+            <div id="m5-sort-val" class="big-num green">—</div>
+            <div id="m5-sort-meta" class="meta">4,194,304 (u32, u32) pairs, 0 spin-waits!</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Kernel</th>
+              <th>Problem Size</th>
+              <th class="num">WebGPU Time</th>
+              <th class="num">Throughput</th>
+              <th class="num">RTX 2070 Reference</th>
+              <th>Exact Verification</th>
+            </tr>
+          </thead>
+          <tbody id="m5-tbody">
+            <tr><td colspan="6" style="color: var(--muted);">Click "Run Milestone 5 (QR / BiCGSTAB / Sort)" above to complete the entire Tier-1 parity suite!</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ======================= TAB M4: MILESTONE 4 (wgSPARSE TIER 2) ======================= -->
+    <div id="pane-m4" class="tab-pane">
+      <div class="card highlight">
+        <h2>
+          <span>Showcase E — Stiff Anisotropic 3D Material PDE Race: Standard Jacobi-PCG vs. Deadlock-Free <code>IC(0)-PCG</code></span>
+          <span id="race-badge" class="badge">Ready</span>
+        </h2>
+        <p class="lead">
+          In real engineering (carbon-fiber composites, semiconductor heat spreaders, layered rock), directional stiffness reaches <strong>100:1 – 1,000:1</strong>.
+          Pick an anisotropy ratio and watch standard <strong>Jacobi-PCG (red)</strong> stall out while our <strong>Deadlock-Free Topological Level-Set <code>IC(0)-PCG</code> (emerald)</strong> plunges straight to <code>1e-6</code> with ZERO atomic spin-waits (100% Apple Metal / DX12 / Vulkan safe)!
+        </p>
+
+        <div class="slider-bar">
+          <strong style="font-family: var(--mono); font-size: 0.88rem;">Stiffness Anisotropy:</strong>
+          <button class="btn-secondary aniso-btn" data-aniso="1" style="padding: 6px 12px;">1:1 (Isotropic)</button>
+          <button class="btn-secondary aniso-btn" data-aniso="10" style="padding: 6px 12px;">10:1 (Wood/Rock)</button>
+          <button class="btn-emerald aniso-btn" data-aniso="100" style="padding: 6px 12px;">100:1 (Carbon Fiber)</button>
+          <button class="btn-secondary aniso-btn" data-aniso="1000" style="padding: 6px 12px;">1000:1 (Chip Heat)</button>
+          <span id="race-stat-jac" class="badge err">Jacobi @120: —</span>
+          <span id="race-stat-ic0" class="badge ok">IC(0) @120: —</span>
+        </div>
+
+        <canvas id="race-canvas" style="width: 100%; height: 295px; border-radius: 10px; border: 1px solid var(--border); display: block;"></canvas>
+      </div>
+
+      <div class="card highlight">
+        <h2>
+          <span>Milestone 4 — <code>wgSPARSE</code> Tier 2 (Deadlock-Free Preconditioners, Graph Coloring, BSR &amp; SDDMM)</span>
+          <span id="m4-badge" class="badge">Click "Run Milestone 4 (IC0 / SpSV)"</span>
+        </h2>
+        <p class="lead">
+          The hardest sparse kernels in all of GPU computing — rebuilt with <strong>Topological Level-Sets</strong> (zero cross-workgroup spin-wait deadlocks on Metal/DX12!), parallel <strong>Jones-Plassmann <code>csrcolor</code></strong>, 3D FEA <strong><code>BSR 3&times;3</code></strong>, and Sparse Attention / GNN <strong><code>SDDMM</code></strong>!
+        </p>
+
+        <div class="grid-3">
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">Level-Set SpSV (262k rows)</span>
+              <span id="m4-spsv-pct" class="badge">—</span>
+            </div>
+            <div id="m4-spsv-val" class="big-num green">—</div>
+            <div id="m4-spsv-meta" class="meta">Target cuSPARSE: 31.4 GB/s (0.365 ms)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">3D FEA BSR 3&times;3 SpMV</span>
+              <span id="m4-bsr-badge" class="badge">—</span>
+            </div>
+            <div id="m4-bsr-val" class="big-num">—</div>
+            <div id="m4-bsr-meta" class="meta">300k DOFs (6.15M nnz, 9x fewer indices!)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">Sparse Attention SDDMM</span>
+              <span id="m4-sddmm-badge" class="badge">—</span>
+            </div>
+            <div id="m4-sddmm-val" class="big-num green">—</div>
+            <div id="m4-sddmm-meta" class="meta">262k rows &times; 32 dims (1.81M edges)</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>wgSPARSE Tier 2 Kernel</th>
+              <th>Problem Size</th>
+              <th class="num">WebGPU Time</th>
+              <th class="num">Throughput / Result</th>
+              <th class="num">RTX 2070 CUDA</th>
+              <th>Verification</th>
+            </tr>
+          </thead>
+          <tbody id="m4-tbody">
+            <tr><td colspan="6" style="color: var(--muted);">Click "Run Milestone 4 (IC0 / SpSV)" above to benchmark all 5 deadlock-free Tier 2 kernels!</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ======================= TAB M3: MILESTONE 3 (wgSPARSE) ======================= -->
+    <div id="pane-m3" class="tab-pane">
+      <div class="card highlight">
+        <h2>
+          <span>Showcase D — Live <code>wgSPARSE</code> Unlock: 294,912-Unknown HD Incompressible Fluid &amp; Vortex Solver</span>
+          <span id="fl-badge" class="badge ok">wgSPARSE GPU: 60 FPS</span>
+        </h2>
+        <p class="lead">
+          <strong>Paint &amp; swirl neon vortices with your mouse!</strong> Every single frame solves a <strong>294,912-equation HD sparse Pressure-Poisson linear system (<code>768&times;384</code>, 40 SOR sweeps = 11.8 MILLION sparse row updates/frame!)</strong>.
+          Flip between <strong><code>wgSPARSE</code> GPU</strong> (silky 60 FPS swirling vortices), <strong>No Sparse Solver</strong> (jets slam flat with zero curl!), and <strong>Browser CPU JS Solver</strong> (watch FPS tank to a slideshow!!).
+        </p>
+
+        <div class="slider-bar">
+          <button id="btn-fl-gpu" class="btn-emerald" style="padding: 7px 13px;">🚀 wgSPARSE GPU Solver</button>
+          <button id="btn-fl-naive" class="btn-secondary" style="padding: 7px 13px;">💥 No Sparse Solver (Mush)</button>
+          <button id="btn-fl-cpu" class="btn-secondary" style="padding: 7px 13px;">🐢 Browser CPU JS Solver</button>
+          <button id="btn-fl-jets" class="btn-secondary" style="padding: 7px 12px;">Auto Jets: ON</button>
+          <button id="btn-fl-clear" class="btn-secondary" style="padding: 7px 12px;">Clear</button>
+          <span id="fl-fps" class="badge ok">FPS: —</span>
+          <span id="fl-solve" class="badge">Solve: —</span>
+        </div>
+
+        <canvas id="fluid-canvas" style="width: 100%; height: 320px; border-radius: 10px; border: 1px solid var(--border); display: block; cursor: crosshair; touch-action: none;"></canvas>
+      </div>
+
+      <div class="card highlight">
+        <h2>
+          <span>Milestone 3 — <code>wgSPARSE</code> Tier 1 vs. Real RTX 2070 NVIDIA <code>libcusparse.so</code></span>
+          <span id="m3-badge" class="badge">Click "Run Milestone 3 (wgSPARSE)"</span>
+        </h2>
+        <p class="lead">
+          100% greenfield in WebGPU! Head-to-head <strong>CSR SpMV</strong>, <strong>CUDA 12/13 <code>SELL-32</code> Sliced-ELLPACK SpMV</strong> (262k &amp; 1M rows), <strong>GNN <code>SpMM</code></strong> (262k&times;32), <strong>Batched Tridiagonal <code>gtsv2</code></strong> (100k&times;64), and full <strong>262,144-unknown 3D Poisson PDE <code>PCG</code></strong> with exact <code>df64</code> inner products!
+        </p>
+
+        <div class="grid-3">
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">SELL-32 SpMV (1M rows)</span>
+              <span id="m3-sell-pct" class="badge">—</span>
+            </div>
+            <div id="m3-sell-val" class="big-num green">—</div>
+            <div id="m3-sell-meta" class="meta">Target cuSPARSE: 313.4 GB/s (0.215 ms)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">CSR SpMM (262k &times; 32 GNN)</span>
+              <span id="m3-spmm-pct" class="badge">—</span>
+            </div>
+            <div id="m3-spmm-val" class="big-num green">—</div>
+            <div id="m3-spmm-meta" class="meta">Target cuSPARSE: 140.3 GFLOPS (0.826 ms)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">Batched Tridiag gtsv2 (100k&times;64)</span>
+              <span id="m3-gtsv-pct" class="badge">—</span>
+            </div>
+            <div id="m3-gtsv-val" class="big-num green">—</div>
+            <div id="m3-gtsv-meta" class="meta">Target cuSPARSE: 88,816 kSys/s (1.13 ms)</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>wgSPARSE Kernel</th>
+              <th>Problem Size</th>
+              <th class="num">WebGPU Time</th>
+              <th class="num">WebGPU Throughput</th>
+              <th class="num">RTX 2070 cuSPARSE</th>
+              <th class="num">% of cuSPARSE</th>
+              <th>Verification vs. FP64</th>
+            </tr>
+          </thead>
+          <tbody id="m3-tbody">
+            <tr><td colspan="7" style="color: var(--muted);">Click "Run Milestone 3 (wgSPARSE)" above to benchmark all 6 sparse kernels + 262k PDE PCG solve!</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ======================= TAB M2: MILESTONE 2 (wgSOLVER) ======================= -->
+    <div id="pane-m2" class="tab-pane">
+      <div class="card highlight">
+        <h2>
+          <span>Showcase C — Live Gaming/Science Unlock: 11,970-Element Corotational Elastic Soft-Body FEM</span>
+          <span id="sb-badge" class="badge ok">wgSOLVER GPU: LIVE</span>
+        </h2>
+        <p class="lead">
+          <strong>Grab, throw, and slam the jelly with your mouse!</strong> Every frame runs <strong>119,700 exact Polar Decompositions (<code>F = R&middot;S</code>)</strong> + corotational elastic stress coloring directly in VRAM.
+          Flip the engine toggle below to feel what browser devs are <strong>stuck with on CPU JS</strong> vs. our <strong><code>wgSOLVER</code> WebGPU</strong>!
+        </p>
+
+        <div class="slider-bar">
+          <button id="btn-sb-gpu" class="btn-emerald" style="padding: 7px 14px;">🚀 wgSOLVER WebGPU (VRAM)</button>
+          <button id="btn-sb-cpu" class="btn-secondary" style="padding: 7px 14px;">🐢 Standard Browser CPU JS</button>
+          <button id="btn-sb-drop" class="btn-secondary" style="padding: 7px 14px;">↻ Re-Drop &amp; Spin</button>
+          <span id="sb-fps" class="badge ok">FPS: —</span>
+          <span id="sb-comp" class="badge">Compute: —</span>
+          <span id="sb-rate" class="badge">FEM Solves/s: —</span>
+        </div>
+
+        <canvas id="softbody-canvas" style="width: 100%; height: 320px; border-radius: 10px; border: 1px solid var(--border); display: block; cursor: grab; touch-action: none;"></canvas>
+      </div>
+
+      <div class="card highlight">
+        <h2>
+          <span>Milestone 2 — <code>wgSOLVER</code> Tier 1 vs. Real RTX 2070 NVIDIA <code>libcusolver.so</code></span>
+          <span id="m2-badge" class="badge">Click "Run Milestone 2 (wgSOLVER)"</span>
+        </h2>
+        <p class="lead">
+          100% greenfield in WebGPU! Head-to-head batched (<code>100k &times; 16&times;16</code> Cholesky, <code>10k &times; 16&times;16</code> Jacobi Symmetric Eigen &amp; One-Sided Jacobi SVD) AND blocked dense (<code>1024</code> &amp; <code>2048</code> Cholesky + LU with Partial Pivoting) — all verified to LAPACK accuracy!
+        </p>
+
+        <div class="grid-3">
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">Batched Cholesky (100k &times; 16&times;16)</span>
+              <span id="m2-potrfb-pct" class="badge">—</span>
+            </div>
+            <div id="m2-potrfb-val" class="big-num green">—</div>
+            <div id="m2-potrfb-meta" class="meta">Target cuSOLVER: 25,617 kMat/s (3.90 ms)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">Batched SVD (10k &times; 16&times;16)</span>
+              <span id="m2-svdb-pct" class="badge">—</span>
+            </div>
+            <div id="m2-svdb-val" class="big-num green">—</div>
+            <div id="m2-svdb-meta" class="meta">Target cuSOLVER: 466 kMat/s (21.46 ms)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">Dense LU getrf (2048&times;2048)</span>
+              <span id="m2-getrf-pct" class="badge">—</span>
+            </div>
+            <div id="m2-getrf-val" class="big-num">—</div>
+            <div id="m2-getrf-meta" class="meta">Target cuSOLVER: 340.1 GFLOPS (16.84 ms)</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>wgSOLVER Kernel</th>
+              <th>Problem Size</th>
+              <th class="num">WebGPU Time</th>
+              <th class="num">WebGPU Throughput</th>
+              <th class="num">RTX 2070 cuSOLVER</th>
+              <th class="num">% of cuSOLVER</th>
+              <th>LAPACK Residual Check</th>
+            </tr>
+          </thead>
+          <tbody id="m2-tbody">
+            <tr><td colspan="7" style="color: var(--muted);">Click "Run Milestone 2 (wgSOLVER)" above to benchmark all 6 solvers live against NVIDIA libcusolver.so!</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ======================= TAB 1: MILESTONE 1 ======================= -->
+    <div id="pane-m1" class="tab-pane">
+      <!-- SHOWCASE 1: PRECISION UNLOCK -->
+      <div class="card highlight">
+        <h2>
+          <span>Showcase A — Precision Unlock: Stiff 8,192-Point Orbital Trajectory Fit (GPU Normal Equations)</span>
+          <span id="fit-badge" class="badge">Live Interactive</span>
+        </h2>
+        <p class="lead">
+          What developers are <strong>stuck with in standard WebGPU (<code>f32</code>)</strong> vs. what our <strong>hardware-FMA <code>df64</code> engine</strong> unlocks with ZERO <code>f64</code> GPU hardware.
+          Drag the polynomial degree slider from <code>4 &rarr; 10</code> and watch standard WebGPU <code>f32</code> detach, oscillate, and <strong>crash Cholesky with NaN</strong> while <code>df64</code> stays glued pixel-perfect to the true spacecraft arc!
+        </p>
+
+        <div class="slider-bar">
+          <strong style="font-family: var(--mono); font-size: 0.9rem;">Polynomial Degree: <span id="deg-val" style="color: var(--accent);">8</span></strong>
+          <input id="deg-slider" type="range" min="4" max="10" step="1" value="8" />
+          <span id="fit-cond-hint" class="badge">Normal Matrix &kappa;(A&sup1;A) &approx; 5&times;10&sup1;&sup1;</span>
+        </div>
+
+        <canvas id="orbital-canvas"></canvas>
+
+        <div class="kv-grid">
+          <div class="kv">
+            <div class="k">Standard WebGPU f32 Status</div>
+            <div id="fit-f32-status" class="v">—</div>
+          </div>
+          <div class="kv">
+            <div class="k">Standard WebGPU f32 RMS Error</div>
+            <div id="fit-f32-rms" class="v">—</div>
+          </div>
+          <div class="kv">
+            <div class="k">Our wgBLAS df64 Status</div>
+            <div id="fit-df64-status" class="v">—</div>
+          </div>
+          <div class="kv">
+            <div class="k">Our wgBLAS df64 RMS Error</div>
+            <div id="fit-df64-rms" class="v">—</div>
+          </div>
+          <div class="kv">
+            <div class="k">df64 Normal-Eq Residual</div>
+            <div id="fit-df64-bwd" class="v">—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SHOWCASE 2: SPEED REVOLUTION -->
+      <div class="card highlight">
+        <h2>
+          <span>Showcase B — Speed Unlock: 2048&times;2048 Matrix Multiply (What People Are Stuck With vs. wgBLAS-core)</span>
+          <span id="m1-speed-badge" class="badge">Click "Run Milestone 1 Suite"</span>
+        </h2>
+        <p class="lead">
+          Same exact 17.18-GFLOP matrix multiply: <strong>Standard Browser CPU JS</strong> (what <code>ml-matrix</code>/<code>mathjs</code> web apps are stuck with) vs.
+          <strong>Naive WebGPU Tutorial Shader (<code>v0</code>)</strong> vs. <strong>Our Bare-Metal 128&times;128 Register-Tiled <code>wgBLAS</code> (<code>v2</code>)</strong> vs. <strong>Real RTX 2070 NVIDIA <code>cuBLAS</code></strong>!
+        </p>
+
+        <div class="bar-row">
+          <div class="bar-label">
+            <span>1. Standard Browser CPU JS (<code>Float64Array</code>)</span>
+            <span id="lbl-cpu">—</span>
+          </div>
+          <div class="bar-track"><div id="bar-cpu" class="bar-fill fill-cpu"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">
+            <span>2. Naive WebGPU Tutorial (<code>SGEMM v0</code>)</span>
+            <span id="lbl-v0">—</span>
+          </div>
+          <div class="bar-track"><div id="bar-v0" class="bar-fill fill-naive"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">
+            <span>3. Our Bare-Metal <code>wgBLAS-core</code> Tiled (<code>SGEMM v2</code>)</span>
+            <span id="lbl-v2">—</span>
+          </div>
+          <div class="bar-track"><div id="bar-v2" class="bar-fill fill-wg"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">
+            <span>4. Real RTX 2070 NVIDIA <code>cuBLAS</code> Ceiling</span>
+            <span id="lbl-cuda">5.865 TFLOPS (2.929 ms)</span>
+          </div>
+          <div class="bar-track"><div id="bar-cuda" class="bar-fill fill-cuda" style="width: 100%;"></div></div>
+        </div>
+
+        <div class="grid-3" style="margin-top: 14px; margin-bottom: 0;">
+          <div class="bench-card">
+            <div class="bench-head"><span class="bench-title">Speedup vs. Browser CPU JS</span></div>
+            <div id="stat-vs-cpu" class="big-num green">—</div>
+            <div id="stat-vs-cpu-meta" class="meta">Run Milestone 1 to measure live!</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head"><span class="bench-title">Speedup vs. Naive WebGPU</span></div>
+            <div id="stat-vs-naive" class="big-num">—</div>
+            <div id="stat-vs-naive-meta" class="meta">Same RTX 2070, pure WGSL tiling gain</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">DF64-GEMM vs. Native CUDA FP64!</span>
+              <span id="df64-gemm-badge" class="badge">—</span>
+            </div>
+            <div id="stat-df64-gemm" class="big-num green">—</div>
+            <div id="stat-df64-gemm-meta" class="meta">Target: RTX 2070 cuBLAS DGEMM 236.4 GFLOPS</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FULL MILESTONE 1 SCORECARD TABLE -->
+      <div class="card">
+        <h2>
+          <span>Milestone 1 Full Foundation Scorecard (<code>wgBLAS-core</code> + <code>df64</code> + Deadlock-Free Scan)</span>
+          <span id="m1-table-badge" class="badge">Pending</span>
+        </h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Kernel</th>
+              <th>Size</th>
+              <th class="num">WebGPU Time</th>
+              <th class="num">WebGPU Throughput</th>
+              <th class="num">RTX 2070 CUDA</th>
+              <th class="num">% of CUDA</th>
+              <th>Verification vs. FP64</th>
+            </tr>
+          </thead>
+          <tbody id="m1-tbody">
+            <tr><td colspan="7" style="color: var(--muted);">Click "Run Milestone 1 Suite" above to run all 7 kernels live on your RTX 2070!</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ======================= TAB 2: MILESTONE 0 ======================= -->
+    <div id="pane-m0" class="tab-pane">
+      <div class="card">
+        <h2>
+          <span>Milestone 0 — STREAM Bandwidth &amp; Day-0 1M &times; 3&times;3 Polar Preview</span>
+          <span id="shootout-badge" class="badge">Ready</span>
+        </h2>
+        <div class="grid-2">
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">STREAM Copy (64 MB, <code>vec4&lt;f32&gt;</code>)</span>
+              <span id="stream-pct" class="badge">—</span>
+            </div>
+            <div id="stream-val" class="big-num">—</div>
+            <div class="bar-track"><div id="stream-bar" class="bar-fill fill-wg"></div></div>
+            <div id="stream-meta" class="meta">Target CUDA RTX 2070: loading...</div>
+          </div>
+
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">wgSOLVER Preview: 1M &times; 3&times;3 Polar (F = R S)</span>
+              <span id="polar-pct" class="badge">—</span>
+            </div>
+            <div id="polar-val" class="big-num">—</div>
+            <div class="bar-track"><div id="polar-bar" class="bar-fill fill-wg"></div></div>
+            <div id="polar-meta" class="meta">Target CUDA RTX 2070: loading...</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span><code>df64</code> Compiler-Reassociation Canary &amp; Hilbert Cholesky Shootout</span>
+          <span id="df64-badge" class="badge">Pending</span>
+        </h2>
+        <div id="df64-eft" class="kv-grid" style="margin-bottom: 14px;"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>Hilbert Matrix</th>
+              <th class="num">Cond &kappa;(H)</th>
+              <th><code>f32</code> Cholesky</th>
+              <th class="num"><code>f32</code> Forward Err</th>
+              <th class="num"><code>f32</code> Rel Bwd Err</th>
+              <th><code>df64</code> Cholesky</th>
+              <th class="num"><code>df64</code> Forward Err</th>
+              <th class="num"><code>df64</code> Rel Bwd Err</th>
+            </tr>
+          </thead>
+          <tbody id="hilbert-body">
+            <tr><td colspan="8" style="color: var(--muted);">Click "Run Milestone 0" to re-run the canary &amp; Hilbert shootout.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ======================= TAB 3: HARDWARE & ORACLE ======================= -->
+    <div id="pane-hw" class="tab-pane">
+      <div class="card">
+        <h2>
+          <span>GPU Adapter, Features &amp; Requested Limits</span>
+          <span id="gpu-badge" class="badge">Probing...</span>
+        </h2>
+        <div id="gpu-info" class="kv-grid"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>RTX 2070 CUDA Ground-Truth Oracle (All 20 Roadmap Targets)</span>
+          <span id="oracle-badge" class="badge">Loading...</span>
+        </h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Benchmark</th>
+              <th>Problem Size</th>
+              <th class="num">CUDA Time (ms)</th>
+              <th class="num">CUDA Throughput</th>
+            </tr>
+          </thead>
+          <tbody id="oracle-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span>Live Diagnostic Log</span></h2>
+      <div id="log"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

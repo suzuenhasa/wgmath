@@ -1,0 +1,99 @@
+{
+  "timestamp": "2026-12-24T20:02:55.628Z",
+  "adapter": {
+    "vendor": "nvidia",
+    "architecture": "turing",
+    "device": "",
+    "description": "",
+    "subgroupMinSize": 32,
+    "subgroupMaxSize": 32,
+    "features": [
+      "timestamp-query",
+      "shader-f16",
+      "subgroups",
+      "float32-filterable"
+    ],
+    "limits": {
+      "maxBufferSizeMB": 2048,
+      "maxStorageBufferBindingSizeMB": 2048,
+      "maxComputeWorkgroupStorageKB": 32,
+      "maxComputeInvocationsPerWorkgroup": 1024
+    }
+  },
+  "stream_copy_64mb": {
+    "gbps": 341.3333333333333,
+    "pctOfCuda": 94.03199842790252,
+    "maxErr": 0,
+    "method": "timestamp-query",
+    "medianMs": 0.393216,
+    "minMs": 0.32768,
+    "meanMs": 4.849663999999993,
+    "wallMsPerRun": 6.5366666714350385
+  },
+  "df64_canary": {
+    "eft": {
+      "expectedSumLo": -1.9209288382171508e-8,
+      "rawSumLo": -1.9209288382171508e-8,
+      "rawSumPass": true,
+      "guardSumLo": -1.9209288382171508e-8,
+      "guardSumPass": true,
+      "expectedProdLo": 5.960464477539063e-8,
+      "dekkerProdLo": 5.960464477539063e-8,
+      "dekkerProdPass": true,
+      "fmaProdLo": 5.960464477539063e-8,
+      "fmaProdPass": true
+    },
+    "hilbert": [
+      {
+        "n": 6,
+        "cond": "1.5e+7",
+        "f32Failed": false,
+        "f32FailRow": 0,
+        "df64Failed": false,
+        "df64FailRow": 0,
+        "f32MaxFwdErr": 0.17319202423095703,
+        "f32RelBwdErr": 4.865684744004284e-8,
+        "df64MaxFwdErr": 5.208316888882791e-9,
+        "df64RelBwdErr": 1.4500872158369394e-15
+      },
+      {
+        "n": 8,
+        "cond": "1.5e+10",
+        "f32Failed": false,
+        "f32FailRow": 0,
+        "df64Failed": false,
+        "df64FailRow": 0,
+        "f32MaxFwdErr": 5.3303399085998535,
+        "f32RelBwdErr": 8.772299509018922e-8,
+        "df64MaxFwdErr": 0.0000017742359492700643,
+        "df64RelBwdErr": 1.470571365075109e-15
+      },
+      {
+        "n": 10,
+        "cond": "1.6e+13",
+        "f32Failed": true,
+        "f32FailRow": 8,
+        "df64Failed": false,
+        "df64FailRow": 0,
+        "f32MaxFwdErr": null,
+        "f32RelBwdErr": 0,
+        "df64MaxFwdErr": 0.012422486433212754,
+        "df64RelBwdErr": 1.3266721416059994e-15
+      }
+    ]
+  },
+  "polar3x3_1m": {
+    "n": 1000000,
+    "mMatPerSec": 3814.697265625,
+    "effGbps": 366.2109375,
+    "pctOfCuda": 112.66154158101938,
+    "maxOrthoErr": 4.2219736739993475e-7,
+    "maxReconErr": 2.61467306941732e-7,
+    "nanCount": 0,
+    "method": "timestamp-query",
+    "medianMs": 0.262144,
+    "minMs": 0.262144,
+    "meanMs": 0.2700083200000001,
+    "wallMsPerRun": 0.3559999942779541
+  }
+}

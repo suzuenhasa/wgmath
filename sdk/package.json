@@ -1,0 +1,39 @@
+{
+  "name": "@suzuenhasa/wgmath",
+  "version": "0.1.0",
+  "description": "Zero-dependency, cross-vendor WebGPU (WGSL) GPU math library: wgSOLVER (cuSOLVER/LAPACK), wgSPARSE (cuSPARSE + PCG/BiCGSTAB/IC0), wgBLAS-core + hardware-FMA df64 double-float, and deadlock-free parallel primitives.",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    },
+    "./manifest": "./manifest.js"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "manifest.js",
+    "../shaders"
+  ],
+  "scripts": {
+    "test": "bun test ./sdk.test.js"
+  },
+  "keywords": [
+    "webgpu",
+    "wgsl",
+    "cusolver",
+    "cusparse",
+    "cublas",
+    "lapack",
+    "sparse-matrix",
+    "linear-algebra",
+    "double-float",
+    "df64",
+    "gpu-compute"
+  ],
+  "author": "@suzuenhasa",
+  "license": "MIT"
+}

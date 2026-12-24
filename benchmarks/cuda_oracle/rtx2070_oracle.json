@@ -1,0 +1,27 @@
+{
+  "gpu": "NVIDIA GeForce RTX 2070",
+  "compute_cap": "7.5",
+  "vram_mb": 8191,
+  "benchmarks": [
+    {"key":"stream_copy_64mb","label":"STREAM Copy (vec4)","size":"64 MB","ms":0.369749,"metric":362.997,"unit":"GB/s"},
+    {"key":"cublas_sgemm_1024","label":"cuBLAS SGEMM","size":"1024x1024","ms":0.419772,"metric":5.11584,"unit":"TFLOPS"},
+    {"key":"cublas_sgemm_2048","label":"cuBLAS SGEMM","size":"2048x2048","ms":2.92927,"metric":5.8649,"unit":"TFLOPS"},
+    {"key":"cublas_sgemm_4096","label":"cuBLAS SGEMM","size":"4096x4096","ms":20.6353,"metric":6.66038,"unit":"TFLOPS"},
+    {"key":"cublas_dgemm_1024","label":"cuBLAS DGEMM (FP64)","size":"1024x1024","ms":9.08502,"metric":236.376,"unit":"GFLOPS"},
+    {"key":"cublas_strsm_2048","label":"cuBLAS STRSM","size":"2048x2048","ms":3.5839,"metric":2.39681,"unit":"TFLOPS"},
+    {"key":"cublas_ssyrk_2048","label":"cuBLAS SSYRK","size":"2048x2048","ms":1.22142,"metric":7.03275,"unit":"TFLOPS"},
+    {"key":"cusolver_spotrf_1024","label":"cuSOLVER Cholesky (potrf)","size":"1024x1024","ms":1.07374,"metric":333.335,"unit":"GFLOPS"},
+    {"key":"cusolver_spotrf_2048","label":"cuSOLVER Cholesky (potrf)","size":"2048x2048","ms":2.63262,"metric":1087.63,"unit":"GFLOPS"},
+    {"key":"cusolver_sgetrf_2048","label":"cuSOLVER LU (getrf)","size":"2048x2048","ms":16.837,"metric":340.121,"unit":"GFLOPS"},
+    {"key":"cusolver_sgeqrf_2048","label":"cuSOLVER QR (geqrf)","size":"2048x2048","ms":12.2359,"metric":936.036,"unit":"GFLOPS"},
+    {"key":"cusolver_spotrf_batched_100k_16","label":"cuSOLVER Batched Cholesky","size":"100k x 16x16","ms":3.90371,"metric":25616.7,"unit":"kMat/s"},
+    {"key":"cusolver_ssyevj_batched_10k_16","label":"cuSOLVER Batched SymEigen","size":"10k x 16x16","ms":2.52725,"metric":3956.87,"unit":"kMat/s"},
+    {"key":"cusolver_sgesvdj_batched_10k_16","label":"cuSOLVER Batched SVD","size":"10k x 16x16","ms":21.4571,"metric":466.046,"unit":"kMat/s"},
+    {"key":"cusparse_spmv_csr_262144","label":"cuSPARSE SpMV CSR","size":"262144 rows (1810432 nnz)","ms":0.0526336,"metric":334.942,"unit":"GB/s"},
+    {"key":"cusparse_spmm_262k_32","label":"cuSPARSE SpMM CSR","size":"262k rows x 32 cols","ms":0.826077,"metric":140.263,"unit":"GFLOPS"},
+    {"key":"cusparse_spsv_262k","label":"cuSPARSE SpSV (Lower)","size":"262k rows","ms":0.364766,"metric":31.3517,"unit":"GB/s"},
+    {"key":"cusparse_spmv_csr_1000000","label":"cuSPARSE SpMV CSR","size":"1000000 rows (6940000 nnz)","ms":0.215444,"metric":313.399,"unit":"GB/s"},
+    {"key":"cusparse_gtsv_100k_64","label":"cuSPARSE Batched Tridiagonal","size":"100k x 64","ms":1.12593,"metric":88815.8,"unit":"kSys/s"},
+    {"key":"cuda_polar3x3_1m","label":"CUDA Batched 3x3 Polar (F=RS)","size":"1M x 3x3 (SoA)","ms":0.295336,"metric":3385.98,"unit":"MMat/s"}
+  ]
+}

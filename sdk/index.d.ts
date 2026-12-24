@@ -1,0 +1,93 @@
+export interface ShaderSpec {
+  path: string;
+  entryPoints: string[];
+  library?: boolean;
+  prepend?: string[];
+  render?: boolean;
+}
+
+export declare const SHADER_MANIFEST: Record<string, Record<string, ShaderSpec>>;
+export declare function listAllShaders(): Array<ShaderSpec & { group: string; name: string }>;
+
+export declare function f64ToDf64(x: number): [number, number];
+export declare function packDf64Array(srcF64: Float64Array): Float32Array;
+export declare function unpackDf64Array(srcDf64: Float32Array): Float64Array;
+
+export interface Sell32Matrix {
+  rows: number;
+  numSlices: number;
+  sliceOff: Uint32Array;
+  sellCol: Uint32Array;
+  sellVal: Float32Array;
+  sellLen: number;
+}
+
+export declare function csrToSell32(
+  rows: number,
+  rowPtr: Uint32Array,
+  colIdx: Uint32Array,
+  vals: Float32Array,
+): Sell32Matrix;
+
+export interface LevelSetAnalysis {
+  rows: number;
+  numLevels: number;
+  levelPtr: Uint32Array;
+  levelCounts: Uint32Array;
+  levelRows: Uint32Array;
+  rowLevel: Uint32Array;
+}
+
+export declare function analyzeLevelSets(
+  rows: number,
+  lowerRowPtr: Uint32Array,
+  lowerColIdx: Uint32Array,
+): LevelSetAnalysis;
+
+export declare function requestOptimalDevice(options?: {
+  powerPreference?: GPUPowerPreference;
+}): Promise<{ adapter: GPUAdapter; device: GPUDevice; features: string[] }>;
+
+export interface WgMathOptions {
+  shaderBaseUrl?: string;
+  loadShaderText?: (relPath: string) => Promise<string>;
+}
+
+export declare function createWgMath(device: GPUDevice, options?: WgMathOptions): {
+  device: GPUDevice;
+  getSource(relPath: string): Promise<string>;
+  getModule(group: string, name: string): Promise<GPUShaderModule>;
+  getPipeline(group: string, name: string, entryPoint?: string): Promise<GPUComputePipeline>;
+  blas: {
+    encodeSgemm(encoder: GPUCommandEncoder, args: {
+      M: number; N: number; K: number; A: GPUBuffer; B: GPUBuffer; C: GPUBuffer;
+      alpha?: number; beta?: number; ldA?: number; ldB?: number; ldC?: number;
+      offA?: number; offB?: number; offC?: number;
+    }): Promise<GPUBuffer>;
+    encodeDf64Gemm(encoder: GPUCommandEncoder, args: {
+      M: number; N: number; K: number; A: GPUBuffer; B: GPUBuffer; C: GPUBuffer; useFma?: boolean;
+    }): Promise<GPUBuffer>;
+  };
+  solver: {
+    encodePolar3x3Batched(encoder: GPUCommandEncoder, args: {
+      count: number; F: GPUBuffer; R: GPUBuffer; S: GPUBuffer; iters?: number;
+    }): Promise<GPUBuffer>;
+    encodePotrfBatched16(encoder: GPUCommandEncoder, args: {
+      batch: number; A: GPUBuffer; L: GPUBuffer; info: GPUBuffer;
+    }): Promise<GPUBuffer>;
+    encodeGesvdjBatched16(encoder: GPUCommandEncoder, args: {
+      batch: number; A: GPUBuffer; U: GPUBuffer; S: GPUBuffer; V: GPUBuffer; sweeps?: number;
+    }): Promise<GPUBuffer>;
+  };
+  sparse: {
+    csrToSell32: typeof csrToSell32;
+    analyzeLevelSets: typeof analyzeLevelSets;
+    encodeSpmvSell(encoder: GPUCommandEncoder, args: {
+      rows: number; numSlices: number; sliceOff: GPUBuffer; colIdx: GPUBuffer; vals: GPUBuffer;
+      x: GPUBuffer; y: GPUBuffer; alpha?: number; beta?: number;
+    }): Promise<GPUBuffer>;
+    encodeGtsvBatched64(encoder: GPUCommandEncoder, args: {
+      m: number; batch: number; dl: GPUBuffer; d: GPUBuffer; du: GPUBuffer; rhs: GPUBuffer; x: GPUBuffer;
+    }): Promise<GPUBuffer>;
+  };
+};
