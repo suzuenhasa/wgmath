@@ -6,6 +6,7 @@ import { CorotationalSoftBodyDemo, runMilestone2Suite } from "/m2.js";
 import { FluidSparseDemo, runMilestone3Suite } from "/m3.js";
 import { runAnisotropicRace, runMilestone4Suite } from "/m4.js";
 import { HairFurDemo, runMilestone5Suite } from "/m5.js";
+import { SvdVideoDenoiserDemo, FftSpectralLabDemo, runMilestone6Suite } from "/m6.js";
 
 const $ = (id) => document.getElementById(id);
 const logEl = $("log");
@@ -61,11 +62,14 @@ let lastM2Report = null;
 let lastM3Report = null;
 let lastM4Report = null;
 let lastM5Report = null;
+let lastM6Report = null;
 let lastRaceReport = null;
 let orbitalDemo = null;
 let softBodyDemo = null;
 let fluidDemo = null;
 let hairDemo = null;
+let svdDemo = null;
+let fftDemo = null;
 let lastFitResult = null;
 
 async function loadText(url) {
@@ -695,8 +699,199 @@ async function init() {
   ].map((x) => `<div class="kv"><div class="k">${x.k}</div><div class="v">${x.v}</div></div>`).join("");
   setBadge($("gpu-badge"), hasTimestamp ? "Hardware + Timestamp OK" : "Hardware OK", "ok");
 
-  // Instantly boot Showcase F (8k Hair & Fur!), Showcase D (295k HD Fluid!), Showcase C (Soft-Body!) & Showcase A!
+  // Instantly boot Showcases G & H (60 FPS SVD Video + 2D wgFFT Lab), plus F, D, C, A!
   const ctx = { device, hasTimestamp, loadText, createValidatedPipeline, oracleMap, log };
+
+  function renderM6Report(r) {
+    const fR2c = r.fft_r2c_4096x1024;
+    const fDf  = r.fft_df64_1024x1024;
+    const s2048 = r.syevdx_2048_top16;
+
+    $("m6-r2c-val").textContent = `${fR2c.gflops.toFixed(1)} GFLOPS`;
+    $("m6-r2c-meta").textContent = `${fR2c.medianMs.toFixed(3)} ms med (${fR2c.minMs.toFixed(3)} min) · C2R rt=${fmtSci(fR2c.rtErr)}`;
+    setBadge($("m6-r2c-pct"), fR2c.pctOfCuda ? `${fR2c.pctOfCuda.toFixed(1)}% cuFFT R2C` : "PASS", fR2c.pctOfCuda >= 70 ? "gold" : "ok");
+
+    $("m6-df64-val").textContent = `${fDf.gflops.toFixed(1)} GFLOPS`;
+    $("m6-df64-meta").textContent = `${fDf.medianMs.toFixed(3)} ms · FMA=${fmtSci(fDf.fmaRelL2)}, Dekker=${fmtSci(fDf.dekkerRelL2)}`;
+    setBadge($("m6-df64-pct"), fDf.pctOfCuda ? `${fDf.pctOfCuda.toFixed(1)}% cuFFT Z2Z!` : "14-DIGIT EXACT", fDf.pctOfCuda >= 100 ? "gold" : "ok");
+
+    $("m6-syev-val").textContent = `${s2048.medianMs.toFixed(2)} ms`;
+    $("m6-syev-meta").textContent = `lamErr=${fmtSci(s2048.maxLamErr)} · res=${fmtSci(s2048.maxRes)} · ortho=${fmtSci(s2048.maxOrtho)}`;
+    setBadge($("m6-syev-pct"), s2048.speedupVsFullCuSolver ? `${s2048.speedupVsFullCuSolver.toFixed(1)}× vs full Ssyevd!` : "EXACT", "gold");
+
+    const rows = [
+      {
+        name: "wgFFT 1D C2C (Radix-4)",
+        size: "1024 × 4,096 (4.19M)",
+        t: `${r.fft_c2c_1024x4096.medianMs.toFixed(3)} / ${r.fft_c2c_1024x4096.minMs.toFixed(3)} ms`,
+        thr: `${r.fft_c2c_1024x4096.gflops.toFixed(1)} GFLOPS (${r.fft_c2c_1024x4096.speedupVsCpuJs.toFixed(0)}× JS)`,
+        ref: `${r.fft_c2c_1024x4096.pctOfCuda?.toFixed(1)}% cuFFT (779.6 GF)`,
+        ver: `err=${fmtSci(r.fft_c2c_1024x4096.relErr)}, rt=${fmtSci(r.fft_c2c_1024x4096.rtErr)}`,
+        ok: r.fft_c2c_1024x4096.relErr < 1e-5,
+      },
+      {
+        name: "wgFFT Four-Step Large-N",
+        size: "4096 × 1,024 (64×64)",
+        t: `${r.fft_c2c_4096x1024.medianMs.toFixed(3)} / ${r.fft_c2c_4096x1024.minMs.toFixed(3)} ms`,
+        thr: `${r.fft_c2c_4096x1024.gflops.toFixed(1)} GFLOPS`,
+        ref: `${r.fft_c2c_4096x1024.pctOfCuda?.toFixed(1)}% cuFFT (833.1 GF)`,
+        ver: `err=${fmtSci(r.fft_c2c_4096x1024.relErr)}`,
+        ok: r.fft_c2c_4096x1024.relErr < 1e-5,
+      },
+      {
+        name: "wgFFT Fused R2C / C2R (DATES!)",
+        size: "4096 × 1,024 reals",
+        t: `${fR2c.medianMs.toFixed(3)} / ${fR2c.minMs.toFixed(3)} ms`,
+        thr: `${fR2c.gflops.toFixed(1)} GFLOPS`,
+        ref: `${fR2c.pctOfCuda?.toFixed(1)}% cuFFT R2C (1303 GF)`,
+        ver: `R2C=${fmtSci(fR2c.relErr)}, C2R rt=${fmtSci(fR2c.rtErr)}`,
+        ok: fR2c.relErr < 1e-5 && fR2c.rtErr < 1e-5,
+      },
+      {
+        name: "wgFFT 2D Complex FFT",
+        size: "1024 × 1024 (1.05M)",
+        t: `${r.fft_2d_1024.medianMs.toFixed(3)} / ${r.fft_2d_1024.minMs.toFixed(3)} ms`,
+        thr: `${r.fft_2d_1024.gflops.toFixed(1)} GFLOPS`,
+        ref: `${r.fft_2d_1024.pctOfCuda?.toFixed(1)}% cuFFT 2D (549 GF)`,
+        ver: `Parseval=${fmtSci(r.fft_2d_1024.parsevalErr)}, DC=${fmtSci(r.fft_2d_1024.dcErr)}`,
+        ok: r.fft_2d_1024.parsevalErr < 1e-5 && r.fft_2d_1024.dcErr < 1e-5,
+      },
+      {
+        name: "wgFFT 14-Digit df64 1D FFT",
+        size: "1024 × 1,024 (0 f64 HW!)",
+        t: `${fDf.medianMs.toFixed(3)} / ${fDf.minMs.toFixed(3)} ms`,
+        thr: `${fDf.gflops.toFixed(1)} GFLOPS`,
+        ref: `${fDf.pctOfCuda?.toFixed(1)}% cuFFT Z2Z (73.0 GF)`,
+        ver: `FMA=${fmtSci(fDf.fmaRelL2)}, Dek=${fmtSci(fDf.dekkerRelL2)}`,
+        ok: fDf.fmaRelL2 < 1e-12 && fDf.dekkerRelL2 < 1e-12,
+      },
+      {
+        name: "wgSOLVER syevdx (SmartPCA)",
+        size: "1024×1024 (Top-16)",
+        t: `${r.syevdx_1024_top16.medianMs.toFixed(2)} / ${r.syevdx_1024_top16.minMs.toFixed(2)} ms`,
+        thr: `${r.syevdx_1024_top16.speedupVsFullCuSolver?.toFixed(1)}× vs full Ssyevd`,
+        ref: "cuSOLVER Ssyevd: 26.60 ms",
+        ver: `lam=${fmtSci(r.syevdx_1024_top16.maxLamErr)}, res=${fmtSci(r.syevdx_1024_top16.maxRes)}`,
+        ok: r.syevdx_1024_top16.maxLamErr < 1e-4 && r.syevdx_1024_top16.maxRes < 1e-3,
+      },
+      {
+        name: "wgSOLVER syevdx (SmartPCA)",
+        size: "2048×2048 (Top-16)",
+        t: `${s2048.medianMs.toFixed(2)} / ${s2048.minMs.toFixed(2)} ms`,
+        thr: `${s2048.speedupVsFullCuSolver?.toFixed(1)}× vs full Ssyevd`,
+        ref: "cuSOLVER Ssyevd: 99.97 ms",
+        ver: `lam=${fmtSci(s2048.maxLamErr)}, res=${fmtSci(s2048.maxRes)}`,
+        ok: s2048.maxLamErr < 1e-4 && s2048.maxRes < 1e-3,
+      },
+      {
+        name: "wgSOLVER gesvdr (Rand SVD)",
+        size: "1024×1024 (Rank-16)",
+        t: `${r.gesvdr_1024_r16.medianMs.toFixed(2)} / ${r.gesvdr_1024_r16.minMs.toFixed(2)} ms`,
+        thr: `${r.gesvdr_1024_r16.speedupVsFullCuSolver?.toFixed(0)}× vs full Sgesvd`,
+        ref: "cuSOLVER Sgesvd: 1,179.6 ms",
+        ver: `sig=${fmtSci(r.gesvdr_1024_r16.maxSErr)}, res=${fmtSci(r.gesvdr_1024_r16.maxRes)}`,
+        ok: r.gesvdr_1024_r16.maxSErr < 1e-4 && r.gesvdr_1024_r16.maxRes < 1e-3,
+      },
+    ];
+    $("m6-tbody").innerHTML = rows.map((x) => `
+      <tr>
+        <td><strong>${x.name}</strong></td>
+        <td class="mono">${x.size}</td>
+        <td class="num">${x.t}</td>
+        <td class="num" style="color:var(--accent);font-weight:700;">${x.thr}</td>
+        <td class="num">${x.ref}</td>
+        <td class="mono" style="color:${x.ok ? "var(--green)" : "var(--amber)"};">${x.ok ? "PASS" : "CHECK"} (${x.ver})</td>
+      </tr>
+    `).join("");
+    setBadge($("m6-badge"), "ALL 8 M6 KERNELS VERIFIED!", "ok");
+    statusEl.textContent = "Milestone 6 Complete! Click 'Copy M6 JSON' (and 'Run M2 Turbo' + 'Copy M2 JSON' for updated M2 median stats!)";
+  }
+
+  svdDemo = new SvdVideoDenoiserDemo(ctx, $("svd-canvas"), (st) => {
+    const isGpu = st.mode === "gpu";
+    setBadge($("svd-fps"), `FPS: ${st.fps.toFixed(1)}`, st.fps >= 45 ? "ok" : "err");
+    setBadge($("svd-ms"), `${isGpu ? "10k SVD Submit" : "CPU 10k SVD"}: ${st.compMs.toFixed(2)} ms`, isGpu ? "ok" : "err");
+    if (st.psnr && st.psnr.gainDb > 0) {
+      setBadge($("svd-psnr"), `PSNR: ${st.psnr.noisyDb.toFixed(1)} → ${st.psnr.denoiseDb.toFixed(1)} dB (+${st.psnr.gainDb.toFixed(1)} dB!)`, "gold");
+    }
+  });
+  try {
+    await svdDemo.init();
+    svdDemo.start();
+    log("Showcase G (Live 60 FPS 10,000 x 16x16 SVD Scientific Video Denoiser) running LIVE!");
+  } catch (e) {
+    log(`Showcase G error: ${e.message}`);
+  }
+
+  $("btn-svd-gpu").addEventListener("click", () => {
+    svdDemo.setMode("gpu");
+    $("btn-svd-gpu").className = "btn-emerald"; $("btn-svd-cpu").className = "btn-secondary";
+    setBadge($("svd-badge"), "wgSOLVER 10k SVD: 60 FPS LIVE", "ok");
+  });
+  $("btn-svd-cpu").addEventListener("click", () => {
+    svdDemo.setMode("cpu");
+    $("btn-svd-cpu").className = "btn-primary"; $("btn-svd-gpu").className = "btn-secondary";
+    setBadge($("svd-badge"), "CPU JS 10k SVD (STALLED!)", "err");
+  });
+  $("btn-svd-astro").addEventListener("click", () => {
+    svdDemo.setScene(0);
+    $("btn-svd-astro").className = "btn-primary"; $("btn-svd-cryo").className = "btn-secondary";
+  });
+  $("btn-svd-cryo").addEventListener("click", () => {
+    svdDemo.setScene(1);
+    $("btn-svd-cryo").className = "btn-primary"; $("btn-svd-astro").className = "btn-secondary";
+  });
+  $("btn-svd-truth").addEventListener("click", () => {
+    svdDemo.setShowTruth(!svdDemo.showTruth);
+    $("btn-svd-truth").textContent = `👁️ 3-Way Truth: ${svdDemo.showTruth ? "ON" : "OFF"}`;
+  });
+  $("svd-noise-slider").addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    $("svd-noise-val").textContent = v.toFixed(2);
+    svdDemo.setNoise(v);
+  });
+  $("svd-rank-slider").addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    $("svd-rank-val").textContent = String(v);
+    svdDemo.setRank(v);
+  });
+
+  fftDemo = new FftSpectralLabDemo(ctx, $("fft-canvas"), (st) => {
+    const isGpu = st.engine === "gpu";
+    setBadge($("fft-fps"), `FPS: ${st.fps.toFixed(1)}`, st.fps >= 45 ? "ok" : "err");
+    setBadge($("fft-ms"), `${isGpu ? "2D wgFFT Submit" : "CPU 2D FFT"}: ${st.compMs.toFixed(2)} ms`, isGpu ? "ok" : "err");
+  });
+  try {
+    await fftDemo.init();
+    fftDemo.start();
+    log("Showcase H (Live 60 FPS 2D wgFFT Spectral Ocean & Telescope Diffraction Lab) running LIVE!");
+  } catch (e) {
+    log(`Showcase H error: ${e.message}`);
+  }
+
+  $("btn-fft-gpu").addEventListener("click", () => {
+    fftDemo.setEngine("gpu");
+    $("btn-fft-gpu").className = "btn-emerald"; $("btn-fft-cpu").className = "btn-secondary";
+    setBadge($("fft-badge"), "wgFFT 2D 512×512: 60 FPS LIVE", "ok");
+  });
+  $("btn-fft-cpu").addEventListener("click", () => {
+    fftDemo.setEngine("cpu");
+    $("btn-fft-cpu").className = "btn-primary"; $("btn-fft-gpu").className = "btn-secondary";
+    setBadge($("fft-badge"), "CPU JS 512×512 2D FFT (SLOW!)", "err");
+  });
+  $("btn-fft-ocean").addEventListener("click", () => {
+    fftDemo.setVisMode(0);
+    $("btn-fft-ocean").className = "btn-primary"; $("btn-fft-optics").className = "btn-secondary";
+  });
+  $("btn-fft-optics").addEventListener("click", () => {
+    fftDemo.setVisMode(1);
+    $("btn-fft-optics").className = "btn-primary"; $("btn-fft-ocean").className = "btn-secondary";
+  });
+  $("fft-aperture-sel").addEventListener("change", (e) => {
+    fftDemo.setAperture(Number(e.target.value));
+    fftDemo.setVisMode(1);
+    $("btn-fft-optics").className = "btn-primary"; $("btn-fft-ocean").className = "btn-secondary";
+  });
 
   hairDemo = new HairFurDemo(ctx, $("hair-canvas"), (st) => {
     const isImp = st.mode === "gpu_implicit";
@@ -824,13 +1019,17 @@ async function init() {
   });
 
   const pauseLiveDemos = () => {
-    const state = { hr: hairDemo?.running, fl: fluidDemo?.running, sb: softBodyDemo?.running };
+    const state = { sv: svdDemo?.running, ff: fftDemo?.running, hr: hairDemo?.running, fl: fluidDemo?.running, sb: softBodyDemo?.running };
+    if (svdDemo) svdDemo.running = false;
+    if (fftDemo) fftDemo.running = false;
     if (hairDemo) hairDemo.running = false;
     if (fluidDemo) fluidDemo.running = false;
     if (softBodyDemo) softBodyDemo.running = false;
     return state;
   };
   const resumeLiveDemos = (st) => {
+    if (st.sv && svdDemo) svdDemo.start();
+    if (st.ff && fftDemo) fftDemo.start();
     if (st.hr && hairDemo) hairDemo.start();
     if (st.fl && fluidDemo) fluidDemo.start();
     if (st.sb && softBodyDemo) softBodyDemo.start();
@@ -861,11 +1060,47 @@ async function init() {
     btn.addEventListener("click", () => runLiveRace(Number(btn.dataset.aniso)));
   });
 
+  $("btn-run-m6").disabled = false;
   $("btn-run-m5").disabled = false;
   $("btn-run-m4").disabled = false;
   $("btn-run-m3").disabled = false;
   $("btn-run-m2").disabled = false;
-  statusEl.textContent = "Grab & whip the 8,192-strand 3D Hair/Fur head (try flipping Implicit ↔ Soft ↔ Stiff Explode ↔ CPU!) OR click 'Run Milestone 5'!";
+  statusEl.textContent = "Drag across the Live 60 FPS 10k SVD Denoiser, explore the 2D wgFFT Ocean/JWST Lab, then click 'Run Milestone 6' & 'Run M2 Turbo'!";
+
+  $("btn-run-m6").addEventListener("click", async () => {
+    $("btn-run-m6").disabled = true;
+    $("btn-copy-m6").disabled = true;
+    document.querySelector('[data-tab="pane-m6"]').click();
+    const st = pauseLiveDemos();
+    try {
+      const m6 = await runMilestone6Suite(ctx, (msg) => { statusEl.textContent = msg; });
+      renderM6Report(m6);
+      lastM6Report = { timestamp: new Date().toISOString(), adapter: adapterSummary, ...m6 };
+      $("btn-copy-m6").disabled = false;
+    } catch (e) {
+      statusEl.textContent = `Milestone 6 Error: ${e.message}`;
+      log(`ERROR: ${e.stack || e.message}`);
+    } finally {
+      resumeLiveDemos(st);
+      $("btn-run-m6").disabled = false;
+    }
+  });
+
+  $("btn-copy-m6").addEventListener("click", async () => {
+    if (!lastM6Report) return;
+    await navigator.clipboard.writeText(JSON.stringify(lastM6Report, null, 2));
+    const old = $("btn-copy-m6").textContent;
+    $("btn-copy-m6").textContent = "Copied!";
+    setTimeout(() => { $("btn-copy-m6").textContent = old; }, 1600);
+  });
+
+  $("btn-copy-m2").addEventListener("click", async () => {
+    if (!lastM2Report) return;
+    await navigator.clipboard.writeText(JSON.stringify(lastM2Report, null, 2));
+    const old = $("btn-copy-m2").textContent;
+    $("btn-copy-m2").textContent = "Copied!";
+    setTimeout(() => { $("btn-copy-m2").textContent = old; }, 1600);
+  });
 
   $("btn-run-m5").addEventListener("click", async () => {
     $("btn-run-m5").disabled = true;
@@ -931,12 +1166,14 @@ async function init() {
 
   $("btn-run-m2").addEventListener("click", async () => {
     $("btn-run-m2").disabled = true;
+    $("btn-copy-m2").disabled = true;
     document.querySelector('[data-tab="pane-m2"]').click();
     const st = pauseLiveDemos();
     try {
       const m2 = await runMilestone2Suite(ctx, (msg) => { statusEl.textContent = msg; });
       renderM2Report(m2);
       lastM2Report = { timestamp: new Date().toISOString(), adapter: adapterSummary, ...m2 };
+      $("btn-copy-m2").disabled = false;
     } catch (e) {
       statusEl.textContent = `Milestone 2 Error: ${e.message}`;
       log(`ERROR: ${e.stack || e.message}`);

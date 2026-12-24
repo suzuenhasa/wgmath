@@ -1,0 +1,133 @@
+{
+  "timestamp": "2026-12-24T22:12:46.112Z",
+  "adapter": {
+    "vendor": "nvidia",
+    "architecture": "turing",
+    "subgroupMinSize": 32,
+    "subgroupMaxSize": 32,
+    "features": [
+      "timestamp-query",
+      "shader-f16",
+      "subgroups",
+      "float32-filterable"
+    ],
+    "limits": {
+      "maxBufferSizeMB": 2048,
+      "maxStorageBufferBindingSizeMB": 2048,
+      "maxComputeWorkgroupStorageKB": 32,
+      "maxComputeInvocationsPerWorkgroup": 1024
+    }
+  },
+  "cpu_js_fft_1024x4096": {
+    "ms512": 71.90000009536743,
+    "estMs4096": 575.2000007629395,
+    "gflops": 0.36459527072641845,
+    "chk": 5890.946690861232
+  },
+  "fft_c2c_1024x4096": {
+    "n": 1024,
+    "batch": 4096,
+    "gflops": 125.00000000000001,
+    "pctOfCuda": 16.03374012000934,
+    "speedupVsCpuJs": 342.8459172027942,
+    "relErr": 4.934144535205261e-7,
+    "rtErr": 7.807093803396802e-7,
+    "method": "timestamp-query (15x bracket)",
+    "medianMs": 1.6777216,
+    "minMs": 0.3670016,
+    "p95Ms": 1.8655914666666666,
+    "wallMsPerRep": 1.2774999996026357
+  },
+  "fft_c2c_4096x1024": {
+    "n": 4096,
+    "batch": 1024,
+    "gflops": 250.43478260869566,
+    "pctOfCuda": 30.061132130418343,
+    "relErr": 5.066715028543198e-7,
+    "method": "timestamp-query (6x bracket)",
+    "medianMs": 1.0048853333333334,
+    "minMs": 0.9939626666666667,
+    "p95Ms": 1.0922666666666667,
+    "wallMsPerRep": 1.0750000029802322
+  },
+  "fft_r2c_4096x1024": {
+    "n": 4096,
+    "batch": 1024,
+    "gflops": 576,
+    "pctOfCuda": 44.202965282254354,
+    "relErr": 3.8249843554354896e-7,
+    "rtErr": 6.338686031962852e-7,
+    "method": "timestamp-query (15x bracket)",
+    "medianMs": 0.21845333333333333,
+    "minMs": 0.21845333333333333,
+    "p95Ms": 0.24466773333333333,
+    "wallMsPerRep": 0.23583333293596903
+  },
+  "fft_2d_1024": {
+    "n": 1024,
+    "gflops": 372.093023255814,
+    "pctOfCuda": 67.77206289857386,
+    "parsevalErr": 0.0000011042701263024933,
+    "dcErr": 6.515970541729671e-7,
+    "method": "timestamp-query (15x bracket)",
+    "medianMs": 0.28180479999999997,
+    "minMs": 0.2796202666666667,
+    "p95Ms": 0.2839893333333333,
+    "wallMsPerRep": 0.2966666658719381
+  },
+  "fft_df64_1024x1024": {
+    "n": 1024,
+    "batch": 1024,
+    "gflops": 89.71962616822428,
+    "pctOfCuda": 122.9573281587766,
+    "fmaRelL2": 9.560429578858442e-15,
+    "dekkerRelL2": 9.560429578858442e-15,
+    "hiOnlyRelL2": 1.9253565637907016e-8,
+    "method": "timestamp-query (6x bracket)",
+    "medianMs": 0.5843626666666667,
+    "minMs": 0.5789013333333334,
+    "p95Ms": 0.688128,
+    "wallMsPerRep": 0.6395833343267441
+  },
+  "syevdx_1024_top16": {
+    "n": 1024,
+    "topK": 16,
+    "maxLamErr": 0.0000018994343231327801,
+    "maxRes": 0.0000019380584397308177,
+    "maxOrtho": 0.0000039114376021442965,
+    "speedupVsFullCuSolver": 2.161263657834964,
+    "method": "timestamp-query (5x bracket)",
+    "medianMs": 12.3076608,
+    "minMs": 12.3076608,
+    "p95Ms": 12.320768,
+    "wallMsPerRep": 12.347500002384185
+  },
+  "syevdx_2048_top16": {
+    "n": 2048,
+    "topK": 16,
+    "maxLamErr": 0.0000017728053682572615,
+    "maxRes": 0.0000018680570002399787,
+    "maxOrtho": 0.0000036718208842323463,
+    "speedupVsFullCuSolver": 4.0921431911783195,
+    "method": "timestamp-query (2x bracket)",
+    "medianMs": 24.428544000000002,
+    "minMs": 24.41216,
+    "p95Ms": 24.444928,
+    "wallMsPerRep": 24.543750002980232
+  },
+  "gesvdr_1024_r16": {
+    "m": 1024,
+    "n": 1024,
+    "rank": 16,
+    "maxSErr": 5.073242186171001e-7,
+    "maxRes": 4.617635157091003e-7,
+    "maxOrthoU": 3.121992984134181e-7,
+    "maxOrthoV": 0.000001838380119356664,
+    "speedupVsFullCuSolver": 62.13628244345153,
+    "method": "timestamp-query (3x bracket)",
+    "medianMs": 18.983594666666665,
+    "minMs": 18.983594666666665,
+    "p95Ms": 18.983594666666665,
+    "wallMsPerRep": 19.066666672627132
+  }
+}

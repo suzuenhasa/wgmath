@@ -1,0 +1,13 @@
+{
+  "gpu": "NVIDIA GeForce RTX 2070",
+  "benchmarks": [
+    {"key":"cufft_c2c_1024x4096","label":"cuFFT 1D C2C Batched","size":"1024 x 4096","ms":0.269002,"metric":779.606,"unit":"GFLOPS"},
+    {"key":"cufft_c2c_4096x1024","label":"cuFFT 1D C2C Batched","size":"4096 x 1024","ms":0.30208,"metric":833.085,"unit":"GFLOPS"},
+    {"key":"cufft_r2c_4096x1024","label":"cuFFT 1D R2C Batched","size":"4096 x 1024","ms":0.0965632,"metric":1303.08,"unit":"GFLOPS"},
+    {"key":"cufft_2d_1024","label":"cuFFT 2D C2C","size":"1024x1024","ms":0.190985,"metric":549.036,"unit":"GFLOPS"},
+    {"key":"cufft_z2z_1024x1024","label":"cuFFT 1D Z2Z (FP64)","size":"1024 x 1024","ms":0.718516,"metric":72.9681,"unit":"GFLOPS"},
+    {"key":"cusolver_syevd_1024","label":"cuSOLVER Ssyevd (Full SymEigen)","size":"1024x1024","ms":26.6001,"metric":26.6001,"unit":"ms"},
+    {"key":"cusolver_syevd_2048","label":"cuSOLVER Ssyevd (Full SymEigen)","size":"2048x2048","ms":99.9651,"metric":99.9651,"unit":"ms"},
+    {"key":"cusolver_gesvd_1024","label":"cuSOLVER Sgesvd (Dense SVD)","size":"1024x1024","ms":1179.57,"metric":1179.57,"unit":"ms"}
+  ]
+}

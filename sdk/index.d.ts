@@ -12,6 +12,7 @@ export declare function listAllShaders(): Array<ShaderSpec & { group: string; na
 export declare function f64ToDf64(x: number): [number, number];
 export declare function packDf64Array(srcF64: Float64Array): Float32Array;
 export declare function unpackDf64Array(srcDf64: Float32Array): Float64Array;
+export declare function buildDf64FftTwiddles(n: number): Float32Array;
 
 export interface Sell32Matrix {
   rows: number;
@@ -51,6 +52,16 @@ export declare function requestOptimalDevice(options?: {
 export interface WgMathOptions {
   shaderBaseUrl?: string;
   loadShaderText?: (relPath: string) => Promise<string>;
+  useFma?: boolean;
+}
+
+export interface Df64Capabilities {
+  hasFusedFma: boolean;
+  hasGuardedTwoSum: boolean;
+  dekkerFallbackSafe: boolean;
+  fmaProdLo?: number;
+  dekkerProdLo?: number;
+  source: "gpu-canary" | "option-override" | "safe-fallback";
 }
 
 export declare function createWgMath(device: GPUDevice, options?: WgMathOptions): {
@@ -58,6 +69,7 @@ export declare function createWgMath(device: GPUDevice, options?: WgMathOptions)
   getSource(relPath: string): Promise<string>;
   getModule(group: string, name: string): Promise<GPUShaderModule>;
   getPipeline(group: string, name: string, entryPoint?: string): Promise<GPUComputePipeline>;
+  detectDf64Capabilities(): Promise<Df64Capabilities>;
   blas: {
     encodeSgemm(encoder: GPUCommandEncoder, args: {
       M: number; N: number; K: number; A: GPUBuffer; B: GPUBuffer; C: GPUBuffer;
@@ -88,6 +100,22 @@ export declare function createWgMath(device: GPUDevice, options?: WgMathOptions)
     }): Promise<GPUBuffer>;
     encodeGtsvBatched64(encoder: GPUCommandEncoder, args: {
       m: number; batch: number; dl: GPUBuffer; d: GPUBuffer; du: GPUBuffer; rhs: GPUBuffer; x: GPUBuffer;
+    }): Promise<GPUBuffer>;
+  };
+  fft: {
+    buildDf64FftTwiddles: typeof buildDf64FftTwiddles;
+    encodeFft1dC2C(encoder: GPUCommandEncoder, args: {
+      n: number; batch: number; input: GPUBuffer; output: GPUBuffer; inverse?: boolean; scale?: number;
+    }): Promise<GPUBuffer>;
+    encodeFft1dR2C(encoder: GPUCommandEncoder, args: {
+      n: number; batch: number; input: GPUBuffer; output: GPUBuffer; scale?: number;
+    }): Promise<GPUBuffer>;
+    encodeFft1dC2R(encoder: GPUCommandEncoder, args: {
+      n: number; batch: number; input: GPUBuffer; output: GPUBuffer; scale?: number;
+    }): Promise<GPUBuffer>;
+    encodeFft1dDf64(encoder: GPUCommandEncoder, args: {
+      n: number; batch: number; input: GPUBuffer; twiddles: GPUBuffer; output: GPUBuffer;
+      inverse?: boolean; scale?: number; useFma?: boolean;
     }): Promise<GPUBuffer>;
   };
 };

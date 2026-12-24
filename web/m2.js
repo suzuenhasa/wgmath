@@ -77,7 +77,9 @@ async function timeSolverRuns(device, hasTimestamp, { label, restore, recordOnce
 
     const msArr = [];
     for (let r = 0; r < runs; r++) msArr.push(Number(ts[r * 2 + 1] - ts[r * 2]) / 1e6);
-    return { method: "timestamp-query", medianMs: median(msArr), minMs: Math.min(...msArr), wallMsPerRep: wallTot / runs };
+    const sorted = [...msArr].sort((a, b) => a - b);
+    const p95Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+    return { method: "timestamp-query", medianMs: median(msArr), minMs: sorted[0], p95Ms, maxMs: sorted[sorted.length - 1], wallMsPerRep: wallTot / runs };
   } else {
     const msArr = [];
     for (let r = 0; r < runs; r++) {
@@ -94,7 +96,9 @@ async function timeSolverRuns(device, hasTimestamp, { label, restore, recordOnce
       await device.queue.onSubmittedWorkDone();
       msArr.push(performance.now() - t0);
     }
-    return { method: "wall-clock", medianMs: median(msArr), minMs: Math.min(...msArr), wallMsPerRep: median(msArr) };
+    const sorted = [...msArr].sort((a, b) => a - b);
+    const p95Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+    return { method: "wall-clock", medianMs: median(msArr), minMs: sorted[0], p95Ms, maxMs: sorted[sorted.length - 1], wallMsPerRep: median(msArr) };
   }
 }
 

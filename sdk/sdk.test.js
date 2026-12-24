@@ -6,8 +6,10 @@ import {
   f64ToDf64,
   packDf64Array,
   unpackDf64Array,
+  buildDf64FftTwiddles,
   csrToSell32,
   analyzeLevelSets,
+  createWgMath,
 } from "./index.js";
 
 const SHADERS_ROOT = resolve(import.meta.dir, "../shaders");
@@ -96,5 +98,76 @@ describe("@suzuenhasa/wgmath SDK integrity & math helpers", () => {
         expect(ls.rowLevel[ci[p]]).toBeLessThan(ls.rowLevel[r]);
       }
     }
+  });
+
+  test("buildDf64FftTwiddles delivers ~1e-14 accuracy for cos/sin", () => {
+    const N = 1024;
+    const tw = buildDf64FftTwiddles(N);
+    expect(tw.length).toBe((N / 2) * 4);
+    for (const k of [0, 1, 17, 128, 333, 511]) {
+      const ang = (-2.0 * Math.PI * k) / N;
+      const c = tw[k * 4 + 0] + tw[k * 4 + 1];
+      const s = tw[k * 4 + 2] + tw[k * 4 + 3];
+      expect(Math.abs(c - Math.cos(ang))).toBeLessThan(1e-14);
+      expect(Math.abs(s - Math.sin(ang))).toBeLessThan(1e-14);
+    }
+  });
+
+  test("SDK auto-detects unfused FMA (e.g. SwiftShader) via df64_canary and selects Dekker fallback", async () => {
+    // Provide mock WebGPU enums if running headless under Bun
+    globalThis.GPUBufferUsage ??= { UNIFORM: 64, COPY_DST: 8, STORAGE: 128, COPY_SRC: 4, MAP_READ: 1 };
+    globalThis.GPUMapMode ??= { READ: 1 };
+
+    function makeMockDevice(simulateFusedFma) {
+      const writtenUniforms = [];
+      const mockCanaryOut = new Float32Array(52);
+      mockCanaryOut[3] = Math.fround(1e-7 - (Math.fround(1.0 + 1e-7) - 1.0));
+      mockCanaryOut[5] = 2 ** -24; // Dekker always passes
+      mockCanaryOut[7] = simulateFusedFma ? 2 ** -24 : 0.0; // SwiftShader lowers fma() to unfused mul+add -> 0!
+      const device = {
+        createShaderModule: ({ label }) => ({ label }),
+        createComputePipeline: ({ label }) => ({ label, getBindGroupLayout: () => ({}) }),
+        createBuffer: ({ size }) => ({
+          size,
+          _ab: mockCanaryOut.buffer.slice(0),
+          mapAsync: async () => {},
+          getMappedRange: function () { return this._ab; },
+          unmap: () => {},
+          destroy: () => {},
+        }),
+        createBindGroup: () => ({}),
+        createCommandEncoder: () => ({
+          beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }),
+          copyBufferToBuffer() {},
+          finish: () => ({}),
+        }),
+        queue: {
+          writeBuffer: (_buf, _off, data) => {
+            writtenUniforms.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice());
+          },
+          submit: () => {},
+        },
+      };
+      return { device, writtenUniforms };
+    }
+
+    const loadShaderText = async (p) => readFileSync(resolve(SHADERS_ROOT, p), "utf8");
+
+    // Case 1: Unfused FMA backend (SwiftShader) -> SDK MUST auto-select use_fma = 0 (Dekker!)
+    const sw = makeMockDevice(false);
+    const wgSw = createWgMath(sw.device, { loadShaderText });
+    const capsSw = await wgSw.detectDf64Capabilities();
+    expect(capsSw.hasFusedFma).toBe(false);
+    expect(capsSw.dekkerFallbackSafe).toBe(true);
+    await wgSw.blas.encodeDf64Gemm(sw.device.createCommandEncoder(), { M: 64, N: 64, K: 64, A: {}, B: {}, C: {} });
+    const gemmUniSw = new DataView(sw.writtenUniforms.at(-1).buffer);
+    expect(gemmUniSw.getUint32(12, true)).toBe(0); // use_fma == 0 automatically!
+
+    // Case 2: Hardware FMA backend (RTX/RDNA/Metal) -> SDK auto-selects use_fma = 1!
+    const hw = makeMockDevice(true);
+    const wgHw = createWgMath(hw.device, { loadShaderText });
+    await wgHw.blas.encodeDf64Gemm(hw.device.createCommandEncoder(), { M: 64, N: 64, K: 64, A: {}, B: {}, C: {} });
+    const gemmUniHw = new DataView(hw.writtenUniforms.at(-1).buffer);
+    expect(gemmUniHw.getUint32(12, true)).toBe(1); // use_fma == 1 automatically!
   });
 });

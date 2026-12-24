@@ -43,6 +43,10 @@ pub mod solver {
     pub const STRSM_LLN_UNIT_64: &str = include_str!("../../shaders/solver/strsm_lln_unit_64.wgsl");
     pub const GEQRF_PANEL_32: &str = include_str!("../../shaders/solver/geqrf_panel_32.wgsl");
     pub const QR_APPLY_TW: &str = include_str!("../../shaders/solver/qr_apply_tw.wgsl");
+    pub const SUBSPACE_OPS_32: &str = include_str!("../../shaders/solver/subspace_ops_32.wgsl");
+    pub const TS_ORTH_QR_32: &str = include_str!("../../shaders/solver/ts_orth_qr_32.wgsl");
+    pub const SYEVJ_32: &str = include_str!("../../shaders/solver/syevj_32.wgsl");
+    pub const GESVDJ_32: &str = include_str!("../../shaders/solver/gesvdj_32.wgsl");
 }
 
 /// `wgSPARSE` (`cuSPARSE` + iterative solvers + deadlock-free level-sets) WGSL sources.
@@ -60,7 +64,15 @@ pub mod sparse {
     pub const SDDMM_CSR: &str = include_str!("../../shaders/sparse/sddmm_csr.wgsl");
 }
 
-/// Interactive showcase demo WGSL sources (orbital fit, soft-body, fluid, hair/fur).
+/// `wgFFT` (`cuFFT` / `vkFFT` pillar: 1D C2C, R2C/C2R, 2D Transpose/Four-Step, 14-digit `df64` FFT).
+pub mod fft {
+    pub const FFT_1D_C2C: &str = include_str!("../../shaders/fft/fft_1d_c2c.wgsl");
+    pub const FFT_1D_R2C_C2R: &str = include_str!("../../shaders/fft/fft_1d_r2c_c2r.wgsl");
+    pub const FFT_2D_C2C: &str = include_str!("../../shaders/fft/fft_2d_c2c.wgsl");
+    pub const FFT_1D_DF64_BODY: &str = include_str!("../../shaders/fft/fft_1d_df64.wgsl");
+}
+
+/// Interactive showcase demo WGSL sources (orbital fit, soft-body, fluid, hair/fur, SVD denoiser, 2D FFT lab).
 pub mod demos {
     pub const ORBITAL_FIT_BODY: &str = include_str!("../../shaders/demos/orbital_fit_showcase.wgsl");
     pub const SOFTBODY_SIM: &str = include_str!("../../shaders/demos/softbody_corotational.wgsl");
@@ -69,6 +81,10 @@ pub mod demos {
     pub const FLUID_RENDER: &str = include_str!("../../shaders/demos/fluid_render.wgsl");
     pub const HAIR_GTSV2: &str = include_str!("../../shaders/demos/hair_gtsv2.wgsl");
     pub const HAIR_RENDER: &str = include_str!("../../shaders/demos/hair_render.wgsl");
+    pub const SVD_VIDEO_DENOISER: &str = include_str!("../../shaders/demos/svd_video_denoiser.wgsl");
+    pub const SVD_VIDEO_RENDER: &str = include_str!("../../shaders/demos/svd_video_render.wgsl");
+    pub const FFT_SPECTRAL_LAB: &str = include_str!("../../shaders/demos/fft_spectral_lab.wgsl");
+    pub const FFT_SPECTRAL_RENDER: &str = include_str!("../../shaders/demos/fft_spectral_render.wgsl");
 }
 
 /// Split an IEEE-754 `f64` scalar into a `(hi, lo)` double-float (`df64`) pair (~48-bit mantissa).
@@ -194,9 +210,10 @@ mod tests {
     }
 
     #[test]
-    fn all_40_wgsl_shader_files_parse_and_validate_with_naga() {
+    fn all_52_wgsl_shader_files_parse_and_validate_with_naga() {
         let df64_canary = core::compose_df64(core::DF64_CANARY_BODY);
         let orbital_fit = core::compose_df64(demos::ORBITAL_FIT_BODY);
+        let fft_1d_df64 = core::compose_df64(fft::FFT_1D_DF64_BODY);
 
         let all: &[(&str, &str)] = &[
             ("core/df64_canary", &df64_canary),
@@ -220,6 +237,10 @@ mod tests {
             ("solver/strsm_lln_unit_64", solver::STRSM_LLN_UNIT_64),
             ("solver/geqrf_panel_32", solver::GEQRF_PANEL_32),
             ("solver/qr_apply_tw", solver::QR_APPLY_TW),
+            ("solver/subspace_ops_32", solver::SUBSPACE_OPS_32),
+            ("solver/ts_orth_qr_32", solver::TS_ORTH_QR_32),
+            ("solver/syevj_32", solver::SYEVJ_32),
+            ("solver/gesvdj_32", solver::GESVDJ_32),
             ("sparse/spmv_csr", sparse::SPMV_CSR),
             ("sparse/spmv_sell", sparse::SPMV_SELL),
             ("sparse/spmm_csr", sparse::SPMM_CSR),
@@ -231,6 +252,10 @@ mod tests {
             ("sparse/csrcolor_jp", sparse::CSRCOLOR_JP),
             ("sparse/spmv_bsr3x3", sparse::SPMV_BSR3X3),
             ("sparse/sddmm_csr", sparse::SDDMM_CSR),
+            ("fft/fft_1d_c2c", fft::FFT_1D_C2C),
+            ("fft/fft_1d_r2c_c2r", fft::FFT_1D_R2C_C2R),
+            ("fft/fft_2d_c2c", fft::FFT_2D_C2C),
+            ("fft/fft_1d_df64", &fft_1d_df64),
             ("demos/orbital_fit", &orbital_fit),
             ("demos/softbody_sim", demos::SOFTBODY_SIM),
             ("demos/softbody_render", demos::SOFTBODY_RENDER),
@@ -238,6 +263,10 @@ mod tests {
             ("demos/fluid_render", demos::FLUID_RENDER),
             ("demos/hair_gtsv2", demos::HAIR_GTSV2),
             ("demos/hair_render", demos::HAIR_RENDER),
+            ("demos/svd_video_denoiser", demos::SVD_VIDEO_DENOISER),
+            ("demos/svd_video_render", demos::SVD_VIDEO_RENDER),
+            ("demos/fft_spectral_lab", demos::FFT_SPECTRAL_LAB),
+            ("demos/fft_spectral_render", demos::FFT_SPECTRAL_RENDER),
         ];
 
         for (name, src) in all {

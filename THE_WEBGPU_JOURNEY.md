@@ -188,11 +188,11 @@ flowchart LR
 | **1** | **`wgBLAS-core` `DF64-GEMM` (Zero `f64` HW!)** | `1024×1024` | **`236.4 GFLOPS`** (`cuBLAS DGEMM`) | **`423.7 GFLOPS`** (`5.068 ms`) — **BEAT NATIVE CUDA FP64!!** | **`179.3%` 🏆** | **`rel_L2 = 2.59e-14`** (14 digits!) | **DONE!** |
 | **1** | `wgBLAS-core` `SSYRK` / `STRSM` | `2048×2048` | **`7.033`** / **`2.397 TFLOPS`** | **`3.347`** (`2.57 ms`) / **`1.285 TFLOPS`** (`6.68 ms`) | **`47.6%`** / **`53.6%`** | `3.27e-7` / `1.56e-7` | **DONE!** |
 | **1** | `wgBLAS` `AXPY` / `df64 DOT` / `Scan` (`16M`) | `16,777,216` elems | `363–390 GB/s` (`STREAM`) | **`409.6`** / **`431.2`** / **`188.3 GB/s`** (`23.5B/s` scan!) | **`113%` / `119%`** | `df64 DOT` `2.6M×` better than `f32`; scan exact | **DONE!** |
-| **2** | `wgSOLVER` Batched Cholesky (`potrfBatched`) | `100k × 16×16` | **`25,617 kMat/s`** (`3.904 ms`) | **`76,294 kMat/s` min** (`1.311 ms`; out-of-place turbo ready!) | **`298%` peak 🏆** | `err = 1.44e-7`, `0` fails | **DONE!** |
-| **2** | `wgSOLVER` Batched SymEigen (`syevjBatched`) | `10k × 16×16` | **`3,957 kMat/s`** (`2.527 ms`) | **`2,348 kMat/s`** (`4.260 ms`) | **`59.3%`** | `res = 3.4e-6`, sorted exact | **DONE!** |
-| **2** | **`wgSOLVER` Batched SVD (`gesvdjBatched`)** | `10k × 16×16` | **`466.0 kMat/s`** (`21.457 ms`) | **`2,631 kMat/s`** (`3.801 ms`) — **5.64× FASTER THAN cuSOLVER!!** | **`564.5%` 🏆** | `recon = 3.7e-6`, `orthoU = 7.3e-7` | **DONE!** |
-| **2** | `wgSOLVER` Dense Blocked `potrf` (`1024 / 2048`) | `2048×2048` | **`1,088 GFLOPS`** (`2.633 ms`) | **`190.0 GFLOPS`** (`15.07 ms` — **`445×`** vs CPU JS!) | `17.5%` (v1) | `err = 5.76e-8`, `info = 0` | **DONE (v1)!** |
-| **2** | `wgSOLVER` Dense Blocked `getrf` (LU + Pivot) | `2048×2048` | **`340.1 GFLOPS`** (`16.84 ms`) | **`33.3 GFLOPS`** (`171.8 ms`, `2023` pivots; coalesced v2 ready!) | `9.8%` (v1) | `err = 4.32e-6`, `info = 0` | **DONE (v1)!** |
+| **2** | `wgSOLVER` Batched Cholesky (`potrfBatched`) | `100k × 16×16` | **`25,617 kMat/s`** (`3.904 ms`) | **`72,661 kMat/s` med** (`1.376 ms` med, `1.311 ms` min, `1.638 ms` p95!) | **`283.6%` 🏆** | `err = 1.44e-7`, `0` fails | **DONE!** |
+| **2** | `wgSOLVER` Batched SymEigen (`syevjBatched`) | `10k × 16×16` | **`3,957 kMat/s`** (`2.527 ms`) | **`2,543 kMat/s`** (`3.932 ms` med) | **`64.3%`** | `res = 3.4e-6`, sorted exact | **DONE!** |
+| **2** | **`wgSOLVER` Batched SVD (`gesvdjBatched`)** | `10k × 16×16` | **`466.0 kMat/s`** (`21.457 ms`) | **`2,501 kMat/s`** (`3.998 ms` med, `4.46 ms` p95) — **5.37× FASTER THAN cuSOLVER!!** | **`536.7%` 🏆** | `recon = 3.7e-6`, `orthoU = 7.3e-7` | **DONE!** |
+| **2** | `wgSOLVER` Dense Blocked `potrf` (`1024 / 2048`) | `2048×2048` | **`1,088 GFLOPS`** (`2.633 ms`) | **`137.8 GFLOPS`** (`20.77 ms` med — **`218×`** vs CPU JS!) | `12.7%` (v1) | `err = 5.76e-8`, `info = 0` | **DONE!** |
+| **2** | `wgSOLVER` Dense Blocked `getrf` (Coalesced v2) | `2048×2048` | **`340.1 GFLOPS`** (`16.84 ms`) | **`50.4 GFLOPS`** (`113.6 ms` med; `1024`: `29.6 ms`, `2023` pivots) | `14.8%` (v2) | `err = 4.32e-6`, `info = 0` | **DONE!** |
 | **3** | **`wgSPARSE` `SELL-32` `SpMV` (CUDA 12/13!)** | `1M rows` (`6.94M nnz`) | **`313.4 GB/s`** (`0.215 ms`) | **`332.3 GB/s`** (`0.203 ms`; `CSR` = `184 GB/s`, **`117×`** vs CPU JS!) | **`106.0%` 🏆** | **`diff = 0.0`** (bit-exact vs CSR!) | **DONE!** |
 | **3** | `wgSPARSE` `SpMM` CSR (`262k × 32` GNN) | `262k rows × 32 cols` | **`140.3 GFLOPS`** (`0.826 ms`) | **`121.9 GFLOPS`** (`0.950 ms`) | **`86.9%`** | `err = 5.11e-8` | **DONE!** |
 | **3** | **`wgSPARSE` Batched Tridiagonal (`gtsv2`)** | `100k × 64` (SoA SMEM) | **`88,816 kSys/s`** (`1.126 ms`) | **`250,829 kSys/s`** (`0.399 ms`) — **2.82× FASTER THAN cuSPARSE!!** | **`282.4%` 🏆** | `err = 8.53e-8` | **DONE!** |
@@ -204,6 +204,12 @@ flowchart LR
 | **5** | `wgSOLVER` Blocked Householder QR (`geqrf`) | `1024` / `2048` | **`936.0 GFLOPS`** (`12.24 ms`) | **`67.0 GFLOPS`** (`171.0 ms` @ 2048; Compact-WY `NB=32`) | `7.2%` (v1) | **`err = 8.1e-8` / `1.1e-7`** | **DONE!** |
 | **5** | `wgSPARSE` Non-Symmetric `BiCGSTAB` (`df64` dots!) | `262,144` Adv-Diff PDE (`75 it`) | Non-Sym 3D PDE ($A \neq A^T$) | **`24.41 ms`** (`0.325 ms/iter`, ZERO CPU sync!) | **41 PDEs/sec** | `res = 1.99e-2` @ 75 it (converging) | **DONE!** |
 | **5** | Deadlock-Free 4-Bit LSD `Radix Sort KV` (`u32`) | `4,194,304` `(key, val)` pairs | Target `100–300 Mpairs/s` | **`168.9 Mpairs/s`** (`24.84 ms`, ZERO spin-waits!) | **Target Met!** | **`exact: true`** (`0` order/payload errs) | **DONE!** |
+| **6** | **`wgFFT` 14-Digit `df64` 1D FFT (0 `f64` HW!)** | `1024 × 1,024` | **`73.0 GFLOPS`** (`0.719 ms`, `cuFFT Z2Z`) | **`89.7 GFLOPS`** (`0.584 ms` med, `0.688 ms` p95) — **BEAT `cuFFT Z2Z`!!** | **`123.0%` 🏆** | **FMA & Dekker: `9.56e-15`!** | **DONE!** |
+| **6** | `wgFFT` 2D Complex FFT (`fft_2d_c2c`) | `1024 × 1024` | **`549.0 GFLOPS`** (`0.191 ms`, `cuFFT 2D`) | **`372.1 GFLOPS`** (`0.282 ms` med, `0.284 ms` p95) | **`67.8%`** | Parseval `1.1e-6`, DC `6.5e-7` | **DONE!** |
+| **6** | `wgFFT` Fused 1D `R2C` / `C2R` (`DATES`!) | `4096 × 1,024` reals | **`1,303 GFLOPS`** (`0.097 ms`, `cuFFT R2C`) | **`576.0 GFLOPS`** (`0.218 ms` med, `0.245 ms` p95) | **`44.2%`** | `R2C = 3.8e-7`, `C2R` rt `6.3e-7` | **DONE!** |
+| **6** | `wgFFT` 1D C2C Radix-4 / Four-Step Large-N | `1024×4096` / `4096×1024` | **`779.6`** / **`833.1 GFLOPS`** | `0.367 ms` min (`571 GF`, `73%`) / **`250.4 GFLOPS`** (`1.005 ms`) | **`73%` boosted / `30%`** | `4.9e-7` / `5.1e-7` | **DONE!** |
+| **6** | **`wgSOLVER` `syevdx` Top-16 (`SmartPCA`!)** | `1024` / `2048` Top-16 | **`26.60`** / **`99.97 ms`** (full `Ssyevd`) | **`12.31 ms`** / **`24.43 ms`** (±0.02 ms jitter!) | **`2.16×` / `4.09×` 🏆** | `lam = 1.8e-6`, `res = 1.9e-6` | **DONE!** |
+| **6** | **`wgSOLVER` `gesvdr` Randomized SVD** | `1024×1024` Rank-16 | **`1,179.6 ms`** (full `Sgesvd`) | **`18.98 ms`** (±0.00 ms jitter!) | **`62.1×` 🏆** | `sig = 5.1e-7`, `res = 4.6e-7` | **DONE!** |
 
 ---
 

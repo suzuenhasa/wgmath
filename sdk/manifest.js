@@ -1,5 +1,5 @@
 // ============================================================================
-// @suzuenhasa/wgmath — Canonical WGSL Shader Manifest (40 Verified .wgsl Files)
+// @suzuenhasa/wgmath — Canonical WGSL Shader Manifest (52 Verified .wgsl Files)
 // Single source of truth shared between Browser TS/JS SDK and Rust `wgpu` crate!
 // ============================================================================
 
@@ -31,6 +31,10 @@ export const SHADER_MANIFEST = {
     strsm_lln_unit_64:{ path: "solver/strsm_lln_unit_64.wgsl", entryPoints: ["main"] },
     geqrf_panel_32:   { path: "solver/geqrf_panel_32.wgsl",   entryPoints: ["main"] },
     qr_apply_tw:      { path: "solver/qr_apply_tw.wgsl",      entryPoints: ["main"] },
+    subspace_ops_32:  { path: "solver/subspace_ops_32.wgsl",  entryPoints: ["ts_gemm_nn_32", "ts_gemm_tn_32", "ts_gram_32", "ts_lift_32", "ts_transpose_32"] },
+    ts_orth_qr_32:    { path: "solver/ts_orth_qr_32.wgsl",    entryPoints: ["main"] },
+    syevj_32:         { path: "solver/syevj_32.wgsl",         entryPoints: ["main"] },
+    gesvdj_32:        { path: "solver/gesvdj_32.wgsl",        entryPoints: ["main"] },
   },
   sparse: {
     spmv_csr:         { path: "sparse/spmv_csr.wgsl",       entryPoints: ["spmv_csr_scalar", "spmv_csr_vec8"] },
@@ -45,6 +49,12 @@ export const SHADER_MANIFEST = {
     spmv_bsr3x3:      { path: "sparse/spmv_bsr3x3.wgsl",    entryPoints: ["main"] },
     sddmm_csr:        { path: "sparse/sddmm_csr.wgsl",      entryPoints: ["main"] },
   },
+  fft: {
+    fft_1d_c2c:       { path: "fft/fft_1d_c2c.wgsl",        entryPoints: ["fft_1d_smem", "fft_1d_1024_r4", "fft_1d_64_multi"] },
+    fft_1d_r2c_c2r:   { path: "fft/fft_1d_r2c_c2r.wgsl",    entryPoints: ["fft_r2c_1d", "fft_c2r_1d"] },
+    fft_2d_c2c:       { path: "fft/fft_2d_c2c.wgsl",        entryPoints: ["transpose_c2c", "transpose_twiddle_c2c"] },
+    fft_1d_df64:      { path: "fft/fft_1d_df64.wgsl",       entryPoints: ["main"], prepend: ["core/df64.wgsl"] },
+  },
   demos: {
     orbital_fit:      { path: "demos/orbital_fit_showcase.wgsl", entryPoints: ["main"], prepend: ["core/df64.wgsl"] },
     softbody_sim:     { path: "demos/softbody_corotational.wgsl", entryPoints: ["compute_elements", "integrate_nodes"] },
@@ -53,6 +63,10 @@ export const SHADER_MANIFEST = {
     fluid_render:     { path: "demos/fluid_render.wgsl",    entryPoints: ["vs_main", "fs_main"], render: true },
     hair_gtsv2:       { path: "demos/hair_gtsv2.wgsl",      entryPoints: ["main"] },
     hair_render:      { path: "demos/hair_render.wgsl",     entryPoints: ["vs_hair", "fs_hair", "vs_sphere", "fs_sphere"], render: true },
+    svd_denoiser:     { path: "demos/svd_video_denoiser.wgsl", entryPoints: ["gen_frame", "pack_casorati", "reconstruct_denoise"] },
+    svd_render:       { path: "demos/svd_video_render.wgsl", entryPoints: ["vs_main", "fs_main"], render: true },
+    fft_lab:          { path: "demos/fft_spectral_lab.wgsl", entryPoints: ["gen_ocean_spectrum", "gen_optical_aperture"] },
+    fft_render:       { path: "demos/fft_spectral_render.wgsl", entryPoints: ["vs_main", "fs_main"], render: true },
   },
 };
 

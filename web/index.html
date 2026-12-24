@@ -229,30 +229,149 @@
     <header>
       <div>
         <h1>The WebGPU Journey — Live Arena</h1>
-        <p class="subtitle">Native Dawn/DX12 WebGPU vs. Real RTX 2070 CUDA Ground Truth (<code>wgBLAS-core</code> &bull; <code>df64</code> &bull; <code>wgSOLVER</code> &bull; <code>wgSPARSE</code>)</p>
+        <p class="subtitle">Native Dawn/DX12 WebGPU vs. Real RTX 2070 CUDA Ground Truth (<code>wgBLAS</code> &bull; <code>df64</code> &bull; <code>wgSOLVER</code> &bull; <code>wgSPARSE</code> &bull; <code>wgFFT</code>)</p>
       </div>
       <div class="actions">
-        <button id="btn-run-m5" class="btn-primary" disabled>Run Milestone 5 (QR / BiCGSTAB / Sort)</button>
-        <button id="btn-copy-m5" class="btn-secondary" disabled>Copy M5 JSON</button>
-        <button id="btn-run-m4" class="btn-emerald" disabled>Run M4</button>
+        <button id="btn-run-m6" class="btn-primary" disabled>Run Milestone 6 (wgFFT + SmartPCA)</button>
+        <button id="btn-copy-m6" class="btn-secondary" disabled>Copy M6 JSON</button>
+        <button id="btn-run-m2" class="btn-emerald" disabled>Run M2 Turbo</button>
+        <button id="btn-copy-m2" class="btn-secondary" disabled>Copy M2 JSON</button>
+        <button id="btn-run-m5" class="btn-secondary" disabled>M5</button>
+        <button id="btn-copy-m5" class="btn-secondary" disabled style="display:none;">Copy M5 JSON</button>
+        <button id="btn-run-m4" class="btn-secondary" disabled>M4</button>
         <button id="btn-run-m3" class="btn-secondary" disabled>M3</button>
-        <button id="btn-run-m2" class="btn-secondary" disabled>M2</button>
       </div>
     </header>
 
     <div id="status" class="status-line">Initializing WebGPU adapter &amp; loading RTX 2070 CUDA oracle...</div>
 
     <div class="tabs">
-      <button class="tab-btn active" data-tab="pane-m5">Milestone 5: 8k Hair &amp; Fur (gtsv2) + QR / BiCGSTAB / Sort</button>
-      <button class="tab-btn" data-tab="pane-m4">M4: IC(0) / SpSV / BSR</button>
-      <button class="tab-btn" data-tab="pane-m3">M3: 295k HD Fluid + wgSPARSE</button>
-      <button class="tab-btn" data-tab="pane-m2">M2: wgSOLVER</button>
+      <button class="tab-btn active" data-tab="pane-m6">M6: 60 FPS SVD Video + wgFFT + SmartPCA</button>
+      <button class="tab-btn" data-tab="pane-m5">M5: 8k Hair &amp; Fur</button>
+      <button class="tab-btn" data-tab="pane-m4">M4: IC(0) / SpSV</button>
+      <button class="tab-btn" data-tab="pane-m3">M3: 295k HD Fluid</button>
+      <button class="tab-btn" data-tab="pane-m2">M2: wgSOLVER Turbo</button>
       <button class="tab-btn" data-tab="pane-m1">M1: wgBLAS + df64</button>
       <button class="tab-btn" data-tab="pane-hw">GPU &amp; CUDA Oracle</button>
     </div>
 
+    <!-- ======================= TAB M6: MILESTONE 6 (wgFFT + wgSOLVER TIER 2 + SVD VIDEO) ======================= -->
+    <div id="pane-m6" class="tab-pane active">
+      <div class="card highlight">
+        <h2>
+          <span>Showcase G — Live 60 FPS Scientific Video Denoiser: <code>10,000 &times; 16&times;16</code> Batched SVD (<code>gesvdjBatched</code>)</span>
+          <span id="svd-badge" class="badge ok">wgSOLVER 10k SVD: 60 FPS LIVE</span>
+        </h2>
+        <p class="lead">
+          <strong>Drag left/right across the frame to wipe Raw Static vs. <code>wgSOLVER</code> Live SVD!</strong>
+          Every single frame packs a <code>400&times;400</code> noisy scientific camera feed across 16 temporal frames into <strong>10,000 independent 16&times;16 Casorati matrices</strong> and runs your unmodified <code>gesvdj_batched_16.wgsl</code> (<strong>5.64&times; faster than cuSOLVER!</strong>) with Marchenko-Pastur shrinkage to pull faint orbiting triple stars, spiral arms, and atomic lattices straight out of brutal static!
+        </p>
+
+        <div class="slider-bar">
+          <button id="btn-svd-gpu" class="btn-emerald" style="padding: 7px 13px;">🚀 wgSOLVER WebGPU (10k SVD)</button>
+          <button id="btn-svd-cpu" class="btn-secondary" style="padding: 7px 13px;">🐢 Browser CPU JS (10k SVD)</button>
+          <button id="btn-svd-astro" class="btn-primary" style="padding: 7px 12px;">🌌 Deep-Space Triple + Galaxy</button>
+          <button id="btn-svd-cryo" class="btn-secondary" style="padding: 7px 12px;">🔬 Cryo-EM Atomic Lattice</button>
+          <button id="btn-svd-truth" class="btn-secondary" style="padding: 7px 12px;">👁️ 3-Way Truth: OFF</button>
+        </div>
+
+        <div class="slider-bar" style="margin-top: -6px;">
+          <strong style="font-family: var(--mono); font-size: 0.84rem;">Noise &sigma;: <span id="svd-noise-val" style="color: var(--accent);">0.65</span></strong>
+          <input id="svd-noise-slider" type="range" min="0.25" max="1.35" step="0.05" value="0.65" style="max-width: 170px;" />
+          <strong style="font-family: var(--mono); font-size: 0.84rem;">Keep Rank: <span id="svd-rank-val" style="color: var(--accent);">2</span></strong>
+          <input id="svd-rank-slider" type="range" min="1" max="5" step="1" value="2" style="max-width: 110px;" />
+          <span id="svd-psnr" class="badge gold">PSNR Gain: measuring...</span>
+          <span id="svd-fps" class="badge ok">FPS: —</span>
+          <span id="svd-ms" class="badge">Frame: —</span>
+        </div>
+
+        <canvas id="svd-canvas" style="width: 100%; height: 420px; border-radius: 10px; border: 1px solid var(--border); display: block; cursor: ew-resize; touch-action: none;"></canvas>
+      </div>
+
+      <div class="card highlight">
+        <h2>
+          <span>Showcase H — Live 60 FPS 2D <code>wgFFT</code> Lab: Tessendorf Spectral Ocean &amp; JWST/Hubble Optical Diffraction</span>
+          <span id="fft-badge" class="badge ok">wgFFT 2D 512&times;512: 60 FPS LIVE</span>
+        </h2>
+        <p class="lead">
+          Powered directly by our new pure-WGSL <strong><code>wgFFT</code> 2D Complex FFT</strong> (512-pt row FFT &rarr; bank-conflict-free 32&times;33 transpose &rarr; 512-pt col FFT)!
+          Switch between <strong>Live 3D Phillips Spectral Ocean Waves (2D IFFT)</strong> and <strong>Real-Time Telescope Fraunhofer Diffraction PSF (2D FFT — JWST 6-Hex, Hubble Spider, Double Slit, EHT Array)</strong>, or toggle <strong>CPU JS 2D FFT</strong> to feel the framerate collapse!
+        </p>
+
+        <div class="slider-bar">
+          <button id="btn-fft-gpu" class="btn-emerald" style="padding: 7px 13px;">🚀 wgFFT WebGPU (512&times;512)</button>
+          <button id="btn-fft-cpu" class="btn-secondary" style="padding: 7px 13px;">🐢 Browser CPU JS 2D FFT</button>
+          <button id="btn-fft-ocean" class="btn-primary" style="padding: 7px 12px;">🌊 2D IFFT Ocean Waves</button>
+          <button id="btn-fft-optics" class="btn-secondary" style="padding: 7px 12px;">🔭 2D FFT Telescope PSF</button>
+          <select id="fft-aperture-sel" style="background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-family: var(--mono); font-size: 0.82rem;">
+            <option value="0">JWST 6-Hex Segmented Mirror</option>
+            <option value="1">Hubble Circular + 4-Vane Spider</option>
+            <option value="2">Young's Double Slit</option>
+            <option value="3">EHT 7-Dish Sparse Array</option>
+          </select>
+          <span id="fft-fps" class="badge ok">FPS: —</span>
+          <span id="fft-ms" class="badge">2D FFT: —</span>
+        </div>
+
+        <canvas id="fft-canvas" style="width: 100%; height: 390px; border-radius: 10px; border: 1px solid var(--border); display: block;"></canvas>
+      </div>
+
+      <div class="card highlight">
+        <h2>
+          <span>Milestone 6 — <code>wgFFT</code> (vs. Real <code>libcufft.so</code>) &amp; <code>wgSOLVER</code> Tier 2 (<code>syevdx</code> SmartPCA + <code>gesvdr</code> SVD)</span>
+          <span id="m6-badge" class="badge">Click "Run Milestone 6 (wgFFT + SmartPCA)"</span>
+        </h2>
+        <p class="lead">
+          Completes the full <strong><code>wgFFT</code> (`cuFFT`)</strong> pillar (1D Radix-4 C2C, Four-Step Large-N, Fused <code>R2C</code>/<code>C2R</code> for <code>SteppeWeb DATES</code>, 2D C2C, and <strong>14-digit <code>df64</code> FFT</strong> vs. <code>cuFFT Z2Z</code>!) PLUS <strong><code>wgSOLVER</code> Tier 2</strong>: Large Top-16 Symmetric Eigen (<code>syevdx</code> for <code>SteppeWeb SmartPCA</code>!) and Randomized Low-Rank SVD (<code>gesvdr</code>)!
+        </p>
+
+        <div class="grid-3">
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">wgFFT 1D R2C (4096 &times; 1024)</span>
+              <span id="m6-r2c-pct" class="badge">—</span>
+            </div>
+            <div id="m6-r2c-val" class="big-num green">—</div>
+            <div id="m6-r2c-meta" class="meta">Target cuFFT R2C: 1,303 GFLOPS (0.097 ms)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">wgFFT 14-Digit df64 (1024 &times; 1024)</span>
+              <span id="m6-df64-pct" class="badge">—</span>
+            </div>
+            <div id="m6-df64-val" class="big-num green">—</div>
+            <div id="m6-df64-meta" class="meta">Target cuFFT Z2Z FP64: 73.0 GFLOPS (0.719 ms)</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-head">
+              <span class="bench-title">SmartPCA syevdx (2048 Top-16)</span>
+              <span id="m6-syev-pct" class="badge">—</span>
+            </div>
+            <div id="m6-syev-val" class="big-num green">—</div>
+            <div id="m6-syev-meta" class="meta">vs full cuSOLVER Ssyevd 2048: 99.97 ms</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Kernel</th>
+              <th>Problem Size</th>
+              <th class="num">WebGPU Time (Med / Min)</th>
+              <th class="num">Throughput</th>
+              <th class="num">RTX 2070 CUDA Oracle</th>
+              <th>Exact FP64 Verification</th>
+            </tr>
+          </thead>
+          <tbody id="m6-tbody">
+            <tr><td colspan="6" style="color: var(--muted);">Click "Run Milestone 6 (wgFFT + SmartPCA)" above to benchmark all 7 new wgFFT &amp; wgSOLVER Tier-2 kernels!</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- ======================= TAB M5: MILESTONE 5 (HAIR/FUR + FINAL PARITY) ======================= -->
-    <div id="pane-m5" class="tab-pane active">
+    <div id="pane-m5" class="tab-pane">
       <div class="card highlight">
         <h2>
           <span>Showcase F — Live 3D Hair &amp; Fur Arena: 8,192 Strands (262,144 Vertices) via <code>wgSPARSE gtsv2</code></span>

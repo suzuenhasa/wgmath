@@ -42,6 +42,23 @@ export function unpackDf64Array(srcDf64) {
   return out;
 }
 
+/** Build exact FP64-split df64 twiddle table [cos_hi, cos_lo, sin_hi, sin_lo] for 1D FFT length N. */
+export function buildDf64FftTwiddles(n) {
+  const half = n >>> 1;
+  const out = new Float32Array(half * 4);
+  const step = (-2.0 * Math.PI) / n;
+  for (let k = 0; k < half; k++) {
+    const ang = step * k;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const cHi = Math.fround(c), cLo = Math.fround(c - cHi);
+    const sHi = Math.fround(s), sLo = Math.fround(s - sHi);
+    out[k * 4 + 0] = cHi; out[k * 4 + 1] = cLo;
+    out[k * 4 + 2] = sHi; out[k * 4 + 3] = sLo;
+  }
+  return out;
+}
+
 /** Convert standard CSR into CUDA 12/13 warp-coalesced SELL-32 (Sliced ELLPACK, C = 32). */
 export function csrToSell32(rows, rowPtr, colIdx, vals) {
   const numSlices = Math.ceil(rows / 32);
@@ -159,6 +176,7 @@ export function createWgMath(device, options = {}) {
   const textCache = new Map();
   const moduleCache = new Map();
   const pipeCache = new Map();
+  let df64CapsPromise = null;
 
   async function getSource(relPath) {
     if (!textCache.has(relPath)) textCache.set(relPath, await loadShaderText(relPath));
@@ -200,11 +218,96 @@ export function createWgMath(device, options = {}) {
     return buf;
   }
 
+  /**
+   * Empirically probe the active GPU driver using `core/df64_canary.wgsl` to detect
+   * whether WGSL `fma()` is true single-rounding hardware FMA or lowered to unfused
+   * mul+add (e.g. SwiftShader / older software backends). Cached once per device!
+   */
+  async function detectDf64Capabilities() {
+    if (typeof options.useFma === "boolean") {
+      return {
+        hasFusedFma: options.useFma,
+        hasGuardedTwoSum: true,
+        dekkerFallbackSafe: true,
+        source: "option-override",
+      };
+    }
+    if (df64CapsPromise) return df64CapsPromise;
+    df64CapsPromise = (async () => {
+      const aProd = 1.0 + 2 ** -12; // 4097/4096; exact square lo = 2^-24
+      const expectedProdLo = 2 ** -24;
+      const expectedSumLo = Math.fround(1e-7 - (Math.fround(1.0 + 1e-7) - 1.0));
+      let uBuf = null, outBuf = null, rdBuf = null;
+      try {
+        const pipe = await getPipeline("core", "df64_canary");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setFloat32(0, 0.0, true);
+        dv.setFloat32(4, 1.0, true);
+        dv.setFloat32(8, 1.0, true);
+        dv.setFloat32(12, 1e-7, true);
+        dv.setFloat32(16, aProd, true);
+        dv.setFloat32(20, aProd, true);
+        dv.setUint32(24, 6, true);
+        dv.setUint32(28, 0, true);
+        uBuf = makeUniform(new Uint8Array(ab));
+        outBuf = device.createBuffer({ size: 208, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+        rdBuf = device.createBuffer({ size: 208, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uBuf } },
+            { binding: 1, resource: { buffer: outBuf } },
+          ],
+        });
+        const enc = device.createCommandEncoder({ label: "wgmath:df64_canary" });
+        const pass = enc.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(1);
+        pass.end();
+        enc.copyBufferToBuffer(outBuf, 0, rdBuf, 0, 208);
+        device.queue.submit([enc.finish()]);
+        await rdBuf.mapAsync(GPUMapMode.READ);
+        const f32 = new Float32Array(rdBuf.getMappedRange().slice(0));
+        rdBuf.unmap();
+        const guardSumLo = f32[3];
+        const dekkerProdLo = f32[5];
+        const fmaProdLo = f32[7];
+        return {
+          hasFusedFma: Math.abs(fmaProdLo - expectedProdLo) < 1e-12,
+          hasGuardedTwoSum: Math.abs(guardSumLo - expectedSumLo) < 1e-12,
+          dekkerFallbackSafe: Math.abs(dekkerProdLo - expectedProdLo) < 1e-12,
+          fmaProdLo,
+          dekkerProdLo,
+          source: "gpu-canary",
+        };
+      } catch (_err) {
+        // Safe fallback: if canary cannot run, always default to Dekker split (never silent f32 loss!)
+        return {
+          hasFusedFma: false,
+          hasGuardedTwoSum: true,
+          dekkerFallbackSafe: true,
+          source: "safe-fallback",
+        };
+      } finally {
+        uBuf?.destroy?.();
+        outBuf?.destroy?.();
+        rdBuf?.destroy?.();
+      }
+    })();
+    return df64CapsPromise;
+  }
+
+  async function resolveUseFma(useFma) {
+    if (typeof useFma === "boolean") return useFma;
+    const caps = await detectDf64Capabilities();
+    return caps.hasFusedFma;
+  }
+
   return {
     device,
     getSource,
     getModule,
     getPipeline,
+    detectDf64Capabilities,
 
     /** Encode wgBLAS routines onto a `GPUCommandEncoder`. */
     blas: {
@@ -230,11 +333,12 @@ export function createWgMath(device, options = {}) {
         return u;
       },
 
-      async encodeDf64Gemm(encoder, { M, N, K, A, B, C, useFma = true }) {
+      async encodeDf64Gemm(encoder, { M, N, K, A, B, C, useFma }) {
+        const effectiveFma = await resolveUseFma(useFma);
         const pipe = await getPipeline("blas", "df64_gemm");
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
         dv.setUint32(0, M, true); dv.setUint32(4, N, true); dv.setUint32(8, K, true);
-        dv.setUint32(12, useFma ? 1 : 0, true); dv.setFloat32(16, 0.0, true); dv.setFloat32(20, 1.0, true);
+        dv.setUint32(12, effectiveFma ? 1 : 0, true); dv.setFloat32(16, 0.0, true); dv.setFloat32(20, 1.0, true);
         const u = makeUniform(new Uint8Array(ab));
         const bg = device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
@@ -346,6 +450,103 @@ export function createWgMath(device, options = {}) {
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg);
         pass.dispatchWorkgroups(Math.ceil(batch / 32));
+        pass.end();
+        return u;
+      },
+    },
+
+    /** Encode wgFFT (cuFFT pillar: 1D C2C, R2C/C2R, 2D Transpose, 14-digit df64 1D FFT). */
+    fft: {
+      buildDf64FftTwiddles,
+
+      async encodeFft1dC2C(encoder, { n, batch, input, output, inverse = false, scale }) {
+        const log2n = Math.round(Math.log2(n));
+        const ep = n === 1024 ? "fft_1d_1024_r4" : "fft_1d_smem";
+        const pipe = await getPipeline("fft", "fft_1d_c2c", ep);
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true); dv.setUint32(4, log2n, true); dv.setUint32(8, batch, true); dv.setUint32(12, 0, true);
+        dv.setFloat32(16, inverse ? 1.0 : -1.0, true);
+        dv.setFloat32(20, scale ?? (inverse ? 1.0 / n : 1.0), true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: input } },
+            { binding: 2, resource: { buffer: output } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(batch);
+        pass.end();
+        return u;
+      },
+
+      async encodeFft1dR2C(encoder, { n, batch, input, output, scale = 1.0 }) {
+        const log2m = Math.round(Math.log2(n >>> 1));
+        const pipe = await getPipeline("fft", "fft_1d_r2c_c2r", "fft_r2c_1d");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true); dv.setUint32(4, log2m, true); dv.setUint32(8, batch, true); dv.setUint32(12, 0, true);
+        dv.setFloat32(16, scale, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: input } },
+            { binding: 2, resource: { buffer: output } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(batch);
+        pass.end();
+        return u;
+      },
+
+      async encodeFft1dC2R(encoder, { n, batch, input, output, scale }) {
+        const m = n >>> 1;
+        const log2m = Math.round(Math.log2(m));
+        const pipe = await getPipeline("fft", "fft_1d_r2c_c2r", "fft_c2r_1d");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true); dv.setUint32(4, log2m, true); dv.setUint32(8, batch, true); dv.setUint32(12, 0, true);
+        dv.setFloat32(16, scale ?? (1.0 / m), true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: input } },
+            { binding: 2, resource: { buffer: output } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(batch);
+        pass.end();
+        return u;
+      },
+
+      async encodeFft1dDf64(encoder, { n, batch, input, twiddles, output, inverse = false, scale, useFma }) {
+        const effectiveFma = await resolveUseFma(useFma);
+        const log2n = Math.round(Math.log2(n));
+        const pipe = await getPipeline("fft", "fft_1d_df64", "main");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true); dv.setUint32(4, log2n, true); dv.setUint32(8, batch, true);
+        dv.setUint32(12, effectiveFma ? 1 : 0, true);
+        dv.setFloat32(16, 0.0, true); dv.setFloat32(20, 1.0, true);
+        dv.setFloat32(24, inverse ? -1.0 : 1.0, true);
+        dv.setFloat32(28, scale ?? (inverse ? 1.0 / n : 1.0), true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: input } },
+            { binding: 2, resource: { buffer: twiddles } },
+            { binding: 3, resource: { buffer: output } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(batch);
         pass.end();
         return u;
       },
