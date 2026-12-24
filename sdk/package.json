@@ -1,7 +1,7 @@
 {
-  "name": "@suzuenhasa/wgmath",
+  "name": "@suzuenhasa/wgnum",
   "version": "0.1.0",
-  "description": "Zero-dependency, cross-vendor WebGPU (WGSL) GPU math library: wgSOLVER (cuSOLVER/LAPACK), wgSPARSE (cuSPARSE + PCG/BiCGSTAB/IC0), wgBLAS-core + hardware-FMA df64 double-float, and deadlock-free parallel primitives.",
+  "description": "Zero-dependency, cross-vendor WebGPU (WGSL) numerics toolkit: wgBLAS + auto-canary df64 double-float, wgSOLVER (cuSOLVER/LAPACK + SmartPCA syevdx + gesvdr), wgSPARSE (SELL-32, gtsv2, IC(0), PCG/BiCGSTAB), wgFFT (cuFFT 1D/R2C/2D/df64), and deadlock-free wgThrust primitives.",
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",
@@ -22,18 +22,26 @@
     "test": "bun test ./sdk.test.js"
   },
   "keywords": [
+    "wgnum",
     "webgpu",
     "wgsl",
     "cusolver",
     "cusparse",
     "cublas",
+    "cufft",
     "lapack",
+    "fft",
     "sparse-matrix",
     "linear-algebra",
     "double-float",
     "df64",
+    "scientific-computing",
     "gpu-compute"
   ],
   "author": "@suzuenhasa",
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/suzuenhasa/wgnum.git"
+  }
 }

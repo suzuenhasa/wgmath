@@ -9,12 +9,12 @@ import {
   buildDf64FftTwiddles,
   csrToSell32,
   analyzeLevelSets,
-  createWgMath,
+  createWgNum,
 } from "./index.js";
 
 const SHADERS_ROOT = resolve(import.meta.dir, "../shaders");
 
-describe("@suzuenhasa/wgmath SDK integrity & math helpers", () => {
+describe("@suzuenhasa/wgnum SDK integrity & math helpers", () => {
   test("every shader in manifest exists on disk and declares all listed entry points", () => {
     const all = listAllShaders();
     expect(all.length).toBeGreaterThanOrEqual(34);
@@ -155,7 +155,7 @@ describe("@suzuenhasa/wgmath SDK integrity & math helpers", () => {
 
     // Case 1: Unfused FMA backend (SwiftShader) -> SDK MUST auto-select use_fma = 0 (Dekker!)
     const sw = makeMockDevice(false);
-    const wgSw = createWgMath(sw.device, { loadShaderText });
+    const wgSw = createWgNum(sw.device, { loadShaderText });
     const capsSw = await wgSw.detectDf64Capabilities();
     expect(capsSw.hasFusedFma).toBe(false);
     expect(capsSw.dekkerFallbackSafe).toBe(true);
@@ -165,9 +165,13 @@ describe("@suzuenhasa/wgmath SDK integrity & math helpers", () => {
 
     // Case 2: Hardware FMA backend (RTX/RDNA/Metal) -> SDK auto-selects use_fma = 1!
     const hw = makeMockDevice(true);
-    const wgHw = createWgMath(hw.device, { loadShaderText });
+    const wgHw = createWgNum(hw.device, { loadShaderText });
     await wgHw.blas.encodeDf64Gemm(hw.device.createCommandEncoder(), { M: 64, N: 64, K: 64, A: {}, B: {}, C: {} });
     const gemmUniHw = new DataView(hw.writtenUniforms.at(-1).buffer);
     expect(gemmUniHw.getUint32(12, true)).toBe(1); // use_fma == 1 automatically!
+
+    // Also verify new Tier-2 solver & 2D FFT transpose encoders dispatch cleanly
+    await wgHw.solver.encodeSyevj32(hw.device.createCommandEncoder(), { A: {}, V: {}, W: {} });
+    await wgHw.fft.encodeTranspose2d(hw.device.createCommandEncoder(), { H: 512, W: 512, input: {}, output: {} });
   });
 });

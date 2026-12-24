@@ -1,10 +1,13 @@
 [package]
-name = "wgmath"
+name = "wgnum"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
 authors = ["@suzuenhasa"]
-description = "Cross-vendor pure-WGSL GPU math library (wgSOLVER, wgSPARSE, wgBLAS-core, hardware-FMA df64, deadlock-free scan & radix sort) shared with WebGPU browsers and native wgpu."
+repository = "https://github.com/suzuenhasa/wgnum"
+description = "Cross-vendor pure-WGSL GPU numerics library (wgBLAS, wgSOLVER, wgSPARSE, wgFFT, wgThrust, and compiler-safe df64) shared verbatim between WebGPU browsers and native Rust wgpu."
+keywords = ["webgpu", "wgsl", "wgpu", "linalg", "fft"]
+categories = ["science", "mathematics"]
 
 [dependencies]
 

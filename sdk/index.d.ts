@@ -49,7 +49,7 @@ export declare function requestOptimalDevice(options?: {
   powerPreference?: GPUPowerPreference;
 }): Promise<{ adapter: GPUAdapter; device: GPUDevice; features: string[] }>;
 
-export interface WgMathOptions {
+export interface WgNumOptions {
   shaderBaseUrl?: string;
   loadShaderText?: (relPath: string) => Promise<string>;
   useFma?: boolean;
@@ -64,7 +64,7 @@ export interface Df64Capabilities {
   source: "gpu-canary" | "option-override" | "safe-fallback";
 }
 
-export declare function createWgMath(device: GPUDevice, options?: WgMathOptions): {
+export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): {
   device: GPUDevice;
   getSource(relPath: string): Promise<string>;
   getModule(group: string, name: string): Promise<GPUShaderModule>;
@@ -87,8 +87,17 @@ export declare function createWgMath(device: GPUDevice, options?: WgMathOptions)
     encodePotrfBatched16(encoder: GPUCommandEncoder, args: {
       batch: number; A: GPUBuffer; L: GPUBuffer; info: GPUBuffer;
     }): Promise<GPUBuffer>;
+    encodeSyevjBatched16(encoder: GPUCommandEncoder, args: {
+      batch: number; A: GPUBuffer; V: GPUBuffer; W: GPUBuffer; sweeps?: number;
+    }): Promise<GPUBuffer>;
     encodeGesvdjBatched16(encoder: GPUCommandEncoder, args: {
       batch: number; A: GPUBuffer; U: GPUBuffer; S: GPUBuffer; V: GPUBuffer; sweeps?: number;
+    }): Promise<GPUBuffer>;
+    encodeSyevj32(encoder: GPUCommandEncoder, args: {
+      A: GPUBuffer; V: GPUBuffer; W: GPUBuffer; sweeps?: number; descending?: boolean;
+    }): Promise<GPUBuffer>;
+    encodeGesvdj32(encoder: GPUCommandEncoder, args: {
+      A: GPUBuffer; U: GPUBuffer; S: GPUBuffer; V: GPUBuffer; sweeps?: number;
     }): Promise<GPUBuffer>;
   };
   sparse: {
@@ -112,6 +121,9 @@ export declare function createWgMath(device: GPUDevice, options?: WgMathOptions)
     }): Promise<GPUBuffer>;
     encodeFft1dC2R(encoder: GPUCommandEncoder, args: {
       n: number; batch: number; input: GPUBuffer; output: GPUBuffer; scale?: number;
+    }): Promise<GPUBuffer>;
+    encodeTranspose2d(encoder: GPUCommandEncoder, args: {
+      H: number; W: number; batch?: number; input: GPUBuffer; output: GPUBuffer; twiddleDir?: number;
     }): Promise<GPUBuffer>;
     encodeFft1dDf64(encoder: GPUCommandEncoder, args: {
       n: number; batch: number; input: GPUBuffer; twiddles: GPUBuffer; output: GPUBuffer;

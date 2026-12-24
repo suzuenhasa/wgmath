@@ -1,10 +1,10 @@
-//! `wgmath` — Zero-Dependency, Cross-Vendor Pure-WGSL GPU Math Library
+//! `wgnum` — Zero-Dependency, Cross-Vendor Pure-WGSL GPU Numerics Library
 //!
-//! Embeds the exact same `.wgsl` compute & render kernels verified across
-//! Dawn/DX12, Vulkan, and Apple Silicon Metal (`wgBLAS-core`, `df64`, `wgSOLVER`,
-//! `wgSPARSE`, and deadlock-free parallel primitives) plus pure-Rust host helpers
-//! for `df64` packing, CUDA 12/13 `SELL-32` conversion, and DAG Topological
-//! Level-Set analysis.
+//! Embeds the exact same 52 `.wgsl` compute & render kernels verified across
+//! Dawn/DX12, Vulkan, and Apple Silicon Metal (`wgBLAS`, `df64`, `wgSOLVER`,
+//! `wgSPARSE`, `wgFFT`, and deadlock-free `wgThrust` primitives) plus pure-Rust
+//! host helpers for `df64` packing, exact FP64-split FFT twiddles, CUDA 12/13
+//! `SELL-32` conversion, and DAG Topological Level-Set analysis.
 
 /// Core precision (`df64`) & deadlock-free parallel primitive WGSL sources.
 pub mod core {
@@ -93,6 +93,23 @@ pub fn f64_to_df64(x: f64) -> [f32; 2] {
     let hi = x as f32;
     let lo = (x - hi as f64) as f32;
     [hi, lo]
+}
+
+/// Build exact FP64-split `df64` twiddle table `[cos_hi, cos_lo, sin_hi, sin_lo]` for 1D FFT length `n`.
+pub fn build_df64_fft_twiddles(n: usize) -> Vec<f32> {
+    let half = n / 2;
+    let mut out = vec![0.0f32; half * 4];
+    let step = -2.0 * std::f64::consts::PI / (n as f64);
+    for k in 0..half {
+        let ang = step * (k as f64);
+        let [c_hi, c_lo] = f64_to_df64(ang.cos());
+        let [s_hi, s_lo] = f64_to_df64(ang.sin());
+        out[k * 4] = c_hi;
+        out[k * 4 + 1] = c_lo;
+        out[k * 4 + 2] = s_hi;
+        out[k * 4 + 3] = s_lo;
+    }
+    out
 }
 
 /// CUDA 12/13 warp-coalesced Sliced-ELLPACK (`SELL-32`) representation.
@@ -300,5 +317,13 @@ mod tests {
         assert_eq!(sched.num_levels, 7);
         let sell = csr_to_sell32(n, &rp, &ci, &vl);
         assert_eq!(sell.num_slices, 1);
+
+        let tw = build_df64_fft_twiddles(1024);
+        assert_eq!(tw.len(), 512 * 4);
+        let ang = -2.0 * std::f64::consts::PI * 333.0 / 1024.0;
+        let c = tw[333 * 4] as f64 + tw[333 * 4 + 1] as f64;
+        let s = tw[333 * 4 + 2] as f64 + tw[333 * 4 + 3] as f64;
+        assert!((c - ang.cos()).abs() < 1e-14);
+        assert!((s - ang.sin()).abs() < 1e-14);
     }
 }

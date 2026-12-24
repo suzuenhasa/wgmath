@@ -1,11 +1,13 @@
 // ============================================================================
-// @suzuenhasa/wgmath — Zero-Dependency WebGPU Math Toolkit SDK
+// @suzuenhasa/wgnum — Zero-Dependency WebGPU Numerics Toolkit SDK
 // Provides clean, pipeline-cached GPU APIs for:
-//   - wgBLAS-core (SGEMM, DF64-GEMM, SSYRK, STRSM, AXPY, exact df64 DOT)
-//   - wgSOLVER    (Polar 3x3, Batched potrf/syevj/gesvdj, Blocked potrf/getrf/geqrf)
-//   - wgSPARSE    (CSR, CUDA 12/13 SELL-32, BSR 3x3, SpMM, SDDMM, gtsv2,
-//                  Deadlock-Free Level-Set SpSV & IC(0), csrcolor, PCG, BiCGSTAB)
-//   - Core        (df64 precision helpers, Deadlock-Free Scan & Radix Sort KV)
+//   - wgBLAS   (SGEMM, DF64-GEMM, SSYRK, STRSM, AXPY, exact df64 DOT)
+//   - wgSOLVER (Polar 3x3, Batched potrf/syevj/gesvdj, Blocked potrf/getrf/geqrf,
+//               Large Top-K syevdx / SmartPCA & Randomized SVD gesvdr)
+//   - wgSPARSE (CSR, CUDA 12/13 SELL-32, BSR 3x3, SpMM, SDDMM, gtsv2,
+//               Deadlock-Free Level-Set SpSV & IC(0), csrcolor, PCG, BiCGSTAB)
+//   - wgFFT    (1D Radix-2/4 C2C, Fused R2C/C2R, 2D & Four-Step, 14-digit df64)
+//   - Core     (df64 auto-canary helpers, Deadlock-Free Scan & Radix Sort KV)
 // ============================================================================
 
 import { SHADER_MANIFEST, listAllShaders } from "./manifest.js";
@@ -162,10 +164,12 @@ export async function requestOptimalDevice(options = {}) {
 }
 
 /**
- * Create a `@suzuenhasa/wgmath` GPU runtime bound to a `GPUDevice`.
- * Caches compiled WGSL shader modules & compute pipelines automatically.
+ * Create a `@suzuenhasa/wgnum` GPU runtime bound to a `GPUDevice`.
+ * Caches compiled WGSL shader modules & compute pipelines automatically, and
+ * auto-probes `df64` hardware-FMA support on first `df64` use (falling back to
+ * exact Veltkamp Dekker splitting on unfused-FMA backends like SwiftShader).
  */
-export function createWgMath(device, options = {}) {
+export function createWgNum(device, options = {}) {
   const shaderBaseUrl = (options.shaderBaseUrl ?? "/shaders").replace(/\/$/, "");
   const loadShaderText = options.loadShaderText ?? (async (relPath) => {
     const r = await fetch(`${shaderBaseUrl}/${relPath}`, { cache: "no-store" });
@@ -187,13 +191,13 @@ export function createWgMath(device, options = {}) {
     const key = `${group}/${name}`;
     if (moduleCache.has(key)) return moduleCache.get(key);
     const spec = SHADER_MANIFEST[group]?.[name];
-    if (!spec) throw new Error(`Unknown wgmath shader: ${key}`);
+    if (!spec) throw new Error(`Unknown wgnum shader: ${key}`);
     let code = "";
     if (spec.prepend) {
       for (const p of spec.prepend) code += (await getSource(p)) + "\n";
     }
     code += await getSource(spec.path);
-    const mod = device.createShaderModule({ label: `wgmath:${key}`, code });
+    const mod = device.createShaderModule({ label: `wgnum:${key}`, code });
     moduleCache.set(key, mod);
     return mod;
   }
@@ -203,7 +207,7 @@ export function createWgMath(device, options = {}) {
     if (pipeCache.has(key)) return pipeCache.get(key);
     const module = await getModule(group, name);
     const pipe = device.createComputePipeline({
-      label: `wgmath:${key}`,
+      label: `wgnum:${key}`,
       layout: "auto",
       compute: { module, entryPoint },
     });
@@ -259,7 +263,7 @@ export function createWgMath(device, options = {}) {
             { binding: 1, resource: { buffer: outBuf } },
           ],
         });
-        const enc = device.createCommandEncoder({ label: "wgmath:df64_canary" });
+        const enc = device.createCommandEncoder({ label: "wgnum:df64_canary" });
         const pass = enc.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(1);
         pass.end();
@@ -391,6 +395,23 @@ export function createWgMath(device, options = {}) {
         return u;
       },
 
+      async encodeSyevjBatched16(encoder, { batch, A, V, W, sweeps = 6 }) {
+        const pipe = await getPipeline("solver", "syevj_batched_16");
+        const u = makeUniform(new Uint32Array([batch, sweeps, 0, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: V } }, { binding: 3, resource: { buffer: W } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(batch / 4));
+        pass.end();
+        return u;
+      },
+
       async encodeGesvdjBatched16(encoder, { batch, A, U, S, V, sweeps = 7 }) {
         const pipe = await getPipeline("solver", "gesvdj_batched_16");
         const u = makeUniform(new Uint32Array([batch, sweeps, 0, 0]));
@@ -405,6 +426,41 @@ export function createWgMath(device, options = {}) {
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg);
         pass.dispatchWorkgroups(Math.ceil(batch / 8));
+        pass.end();
+        return u;
+      },
+
+      async encodeSyevj32(encoder, { A, V, W, sweeps = 10, descending = true }) {
+        const pipe = await getPipeline("solver", "syevj_32");
+        const u = makeUniform(new Uint32Array([sweeps, descending ? 1 : 0, 0, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: V } }, { binding: 3, resource: { buffer: W } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(1);
+        pass.end();
+        return u;
+      },
+
+      async encodeGesvdj32(encoder, { A, U, S, V, sweeps = 10 }) {
+        const pipe = await getPipeline("solver", "gesvdj_32");
+        const u = makeUniform(new Uint32Array([sweeps, 0, 0, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: U } }, { binding: 3, resource: { buffer: S } },
+            { binding: 4, resource: { buffer: V } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(1);
         pass.end();
         return u;
       },
@@ -521,6 +577,28 @@ export function createWgMath(device, options = {}) {
         });
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(batch);
+        pass.end();
+        return u;
+      },
+
+      async encodeTranspose2d(encoder, { H, W, batch = 1, input, output, twiddleDir = 0 }) {
+        const ep = twiddleDir !== 0 ? "transpose_twiddle_c2c" : "transpose_c2c";
+        const pipe = await getPipeline("fft", "fft_2d_c2c", ep);
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, H, true); dv.setUint32(4, W, true); dv.setUint32(8, batch, true); dv.setUint32(12, 0, true);
+        dv.setFloat32(16, twiddleDir, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: input } },
+            { binding: 2, resource: { buffer: output } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(W / 32), Math.ceil(H / 32), batch);
         pass.end();
         return u;
       },

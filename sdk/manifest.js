@@ -1,5 +1,5 @@
 // ============================================================================
-// @suzuenhasa/wgmath — Canonical WGSL Shader Manifest (52 Verified .wgsl Files)
+// @suzuenhasa/wgnum — Canonical WGSL Shader Manifest (52 Verified .wgsl Files)
 // Single source of truth shared between Browser TS/JS SDK and Rust `wgpu` crate!
 // ============================================================================
 

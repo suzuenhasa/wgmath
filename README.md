@@ -1,4 +1,4 @@
-# `wgmath` — The Missing CUDA Math Toolkit for Every GPU (`wgBLAS` · `wgSOLVER` · `wgSPARSE` · `wgFFT` · `wgThrust` · `df64`)
+# `wgnum` — WebGPU Numerics: The Missing CUDA Math Toolkit for Every GPU (`wgBLAS` · `wgSOLVER` · `wgSPARSE` · `wgFFT` · `wgThrust` · `df64`)
 
 > **Zero-dependency, cross-vendor, pure-WGSL GPU linear algebra, spectral FFT & parallel primitives** — verified head-to-head on identical silicon (**RTX 2070**) against real NVIDIA `libcublas.so`, `libcusolver.so`, `libcusparse.so`, and `libcufft.so`, and validated across **both** Google Chrome **Tint** (DX12) and Rust **`wgpu` / `naga`** (Vulkan / Metal / DX12).
 
@@ -40,7 +40,7 @@ All WebGPU timings report **sustained median** hardware **`timestamp-query`** la
 1. **100% Deadlock-Free Across Every GPU Vendor (NVIDIA, AMD, Intel & Apple Silicon Metal):**
    WebGPU does not guarantee forward progress across workgroups. Every primitive avoids cross-workgroup spin-waits — using **3-pass Reduce-Then-Scan**, **Topological DAG Level-Sets** (`SpSV` / `IC(0)`), and **Ping-Pong Jones-Plassmann Graph Coloring** (`csrcolor`).
 2. **Automatic Compiler-Safe `df64` (~14.4 Decimal Digits, ZERO `f64` Hardware):**
-   Runtime-uniform anti-reassociation guards + **automatic cached startup FMA-canary** inside `createWgMath()` (`detectDf64Capabilities()`). On true-FMA hardware (RTX/RDNA/Metal) it uses the single-rounding FMA fast path; on unfused-FMA backends (such as Chromium SwiftShader) the SDK **automatically switches to Veltkamp Dekker splitting**, maintaining `~1e-15` accuracy with zero caller configuration.
+   Runtime-uniform anti-reassociation guards + **automatic cached startup FMA-canary** inside `createWgNum()` (`detectDf64Capabilities()`). On true-FMA hardware (RTX/RDNA/Metal) it uses the single-rounding FMA fast path; on unfused-FMA backends (such as Chromium SwiftShader) the SDK **automatically switches to Veltkamp Dekker splitting**, maintaining `~1e-15` accuracy with zero caller configuration.
 3. **Single Pure-WGSL Source of Truth (`shaders/`):**
    All **52 `.wgsl` shader files** (`1` shared `df64.wgsl` library + `51` compute & render modules) are shared verbatim between the zero-dependency **Browser TypeScript/JS SDK (`sdk/`)** and the **Native Rust `wgpu` crate (`rust/`)**, validated via both Dawn/Tint and Rust `naga`.
 
@@ -74,10 +74,10 @@ cd rust && cargo test
 
 ### 3. Use in Browser TypeScript / JavaScript (`sdk/`)
 ```js
-import { requestOptimalDevice, createWgMath } from "./sdk/index.js";
+import { requestOptimalDevice, createWgNum } from "./sdk/index.js";
 
 const { device } = await requestOptimalDevice();
-const wg = createWgMath(device, { shaderBaseUrl: "/shaders" });
+const wg = createWgNum(device, { shaderBaseUrl: "/shaders" });
 
 // Optional eager probe (also runs automatically on first df64 call!)
 const df64Caps = await wg.detectDf64Capabilities();
@@ -92,7 +92,7 @@ device.queue.submit([enc.finish()]);
 
 ### 4. Use in Native Rust `wgpu` (`rust/`)
 ```rust
-use wgmath::{analyze_level_sets, csr_to_sell32, fft, solver};
+use wgnum::{analyze_level_sets, csr_to_sell32, fft, solver};
 
 let svd_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
     label: Some("wgsolver_gesvdj_16"),

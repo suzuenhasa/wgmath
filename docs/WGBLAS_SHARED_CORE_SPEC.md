@@ -56,7 +56,7 @@ flowchart TD
 
 ---
 
-## 4. Proposed Repository Layout (`wgmath/`)
+## 4. Proposed Repository Layout (`wgnum/`)
 
 ```text
 webgpu-journey/
