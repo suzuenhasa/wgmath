@@ -1570,7 +1570,10 @@ export function createWgNum(device, options = {}) {
           throw new RangeError(`encodeQ4Linear: invalid shape (M=${M}, N=${N}, K=${K}; K must be a positive multiple of 32)`);
         }
         const useGemv = M <= 4;
-        const pipe = await getPipeline("blas", "q4_linear", useGemv ? "q4_gemv" : "q4_gemm");
+        const useSg = useGemv && Boolean(device.features?.has?.("subgroups"));
+        const pipe = useSg
+          ? await getPipeline("blas", "q4_linear_subgroups", "q4_gemv_sg")
+          : await getPipeline("blas", "q4_linear", useGemv ? "q4_gemv" : "q4_gemm");
         const u = makeUniform(new Uint32Array([M, N, K, addResidual ? 1 : 0, outStride, outColOff, xRowOff, 0]));
         const bg = device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),

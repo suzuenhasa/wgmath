@@ -34,6 +34,7 @@ pub mod blas {
     pub const SSYRK_LOWER: &str = include_str!("../shaders/blas/ssyrk_lower.wgsl");
     pub const STRSM_RLT_DIAG: &str = include_str!("../shaders/blas/strsm_rlt_diag.wgsl");
     pub const Q4_LINEAR: &str = include_str!("../shaders/blas/q4_linear.wgsl");
+    pub const Q4_LINEAR_SUBGROUPS: &str = include_str!("../shaders/blas/q4_linear_subgroups.wgsl");
 }
 
 /// `wgSOLVER` (`cuSOLVER` / LAPACK) dense & batched WGSL sources.

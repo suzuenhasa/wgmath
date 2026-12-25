@@ -23,6 +23,7 @@ export const SHADER_MANIFEST = {
     ssyrk_lower:      { path: "blas/ssyrk_lower.wgsl",      entryPoints: ["main"] },
     strsm_rlt_diag:   { path: "blas/strsm_rlt_diag.wgsl",   entryPoints: ["main"] },
     q4_linear:        { path: "blas/q4_linear.wgsl",        entryPoints: ["q4_gemv", "q4_gemm", "q4_embed"] },
+    q4_linear_subgroups: { path: "blas/q4_linear_subgroups.wgsl", entryPoints: ["q4_gemv_sg"], optionalFeature: "subgroups" },
   },
   solver: {
     polar3x3_batched: { path: "solver/polar3x3_batched.wgsl", entryPoints: ["main"] },
