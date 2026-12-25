@@ -210,10 +210,11 @@ export async function runMilestone7() {
       const v = sample[i]; s1 += v; s2 += v * v;
       if (v < mn) mn = v; if (v > mx) mx = v;
     }
-    const mean = s1 / sample.length;
-    const vari = s2 / sample.length - mean * mean;
+    const valN = sample.length;
+    const mean = s1 / valN;
+    const vari = s2 / valN - mean * mean;
     const pass = mn > 0 && mx <= 1 && Math.abs(mean - 0.5) < 2e-3 && Math.abs(vari - 1 / 12) < 2e-3;
-    m7.philox_uniform_64m = { ms: t.medianMs, gbps, mean, vari, pass };
+    m7.philox_uniform_64m = { ms: t.medianMs, gbps, mean, vari, validationSampleCount: valN, repsPerRun: 2, pass };
     addRow({
       milestone: "M7", name: "Philox4x32 Uniform (0,1]", size: "64M f32 (256 MB)",
       wgMs: t.medianMs, metricStr: `${gbps.toFixed(1)} GB/s`, cudaKey: "curand_philox_uniform_64m",
@@ -237,10 +238,11 @@ export async function runMilestone7() {
       if (!Number.isFinite(v)) { nans++; continue; }
       s1 += v; s2 += v * v;
     }
-    const mean = s1 / sample.length;
-    const std = Math.sqrt(s2 / sample.length - mean * mean);
+    const valN = sample.length;
+    const mean = s1 / valN;
+    const std = Math.sqrt(s2 / valN - mean * mean);
     const pass = nans === 0 && Math.abs(mean) < 3e-3 && Math.abs(std - 1.0) < 3e-3;
-    m7.philox_normal_64m = { ms: t.medianMs, gbps, mean, std, pass };
+    m7.philox_normal_64m = { ms: t.medianMs, gbps, mean, std, validationSampleCount: valN, repsPerRun: 2, pass };
     addRow({
       milestone: "M7", name: "Philox4x32 Box-Muller Normal", size: "64M f32 (256 MB)",
       wgMs: t.medianMs, metricStr: `${gbps.toFixed(1)} GB/s`, cudaKey: "curand_philox_normal_64m",
@@ -254,15 +256,16 @@ export async function runMilestone7() {
     const N = 16 * 1024 * 1024;
     const nVec4 = N >>> 2;
     const outBuf = device.createBuffer({ size: N * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    const t = await timeGpuOp((enc) => wg.rand.encodePhiloxPoisson(enc, { nVec4, output: outBuf, seed: 777n, lambda: 8.0 }), { runs: 10, repsPerRun: 2 });
+    const t = await timeGpuOp((enc) => wg.rand.encodePhiloxPoisson(enc, { nVec4, output: outBuf, seed: 777n, lambda: 8.0 }), { runs: 10, repsPerRun: 4 });
     const gbps = (N * 4 / (t.medianMs * 1e-3)) / 1e9;
     const sample = await readBuf(outBuf, 1024 * 1024 * 4, Uint32Array);
     outBuf.destroy();
     let s1 = 0, s2 = 0;
     for (let i = 0; i < sample.length; i++) { const v = sample[i]; s1 += v; s2 += v * v; }
-    const mean = s1 / sample.length, vari = s2 / sample.length - mean * mean;
+    const valN = sample.length;
+    const mean = s1 / valN, vari = s2 / valN - mean * mean;
     const pass = Math.abs(mean - 8.0) < 0.04 && Math.abs(vari - 8.0) < 0.08;
-    m7.philox_poisson_16m = { ms: t.medianMs, gbps, mean, vari, pass };
+    m7.philox_poisson_16m = { ms: t.medianMs, gbps, mean, vari, validationSampleCount: valN, repsPerRun: 4, pass };
     addRow({
       milestone: "M7", name: "Philox4x32 Poisson(λ=8)", size: "16M u32 (64 MB)",
       wgMs: t.medianMs, metricStr: `${gbps.toFixed(1)} GB/s`, cudaKey: "curand_philox_poisson_16m",
@@ -271,13 +274,13 @@ export async function runMilestone7() {
     log(`[M7] Philox Poisson(8) 16M: ${t.medianMs.toFixed(3)} ms (${gbps.toFixed(1)} GB/s), μ=${mean.toFixed(3)}, σ²=${vari.toFixed(3)}`);
   }
 
-  // 7.5 Sobol32 QMC 16M (256K x 64D) + 8D QMC Integration Accuracy vs PRNG
+  // 7.5 Sobol32 QMC 16M (256K x 64D, Owen-Scrambled ON in timed kernel!) + 8D QMC Integration Accuracy
   {
     const dims = 64, nPts = 262144;
     const total = dims * nPts;
     const dirTable = uploadBuf(buildSobol32DirectionTable(dims));
     const outBuf = device.createBuffer({ size: total * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    const t = await timeGpuOp((enc) => wg.rand.encodeSobol32(enc, { nPoints: nPts, dims, dirTable, output: outBuf, offset: 1, scramble: false }), { runs: 10, repsPerRun: 3 });
+    const t = await timeGpuOp((enc) => wg.rand.encodeSobol32(enc, { nPoints: nPts, dims, dirTable, output: outBuf, offset: 1, scramble: true }), { runs: 10, repsPerRun: 6 });
     const gbps = (total * 4 / (t.medianMs * 1e-3)) / 1e9;
 
     // Verify 8D Sobol QMC integration accuracy on N=16384 points (exact integral = 1.0!)
@@ -300,7 +303,7 @@ export async function runMilestone7() {
     }
     const qErr = Math.abs(qSum / 16384 - 1.0);
     const pass = qErr < 0.004;
-    m7.sobol32_16m = { ms: t.medianMs, gbps, qmc8dErr: qErr, pass };
+    m7.sobol32_16m = { ms: t.medianMs, gbps, scramble: true, qmc8dErr: qErr, validationSampleCount: 16384, repsPerRun: 6, pass };
     addRow({
       milestone: "M7", name: "Sobol32 QMC (64D + Owen Scramble)", size: "16M f32 (256K×64D)",
       wgMs: t.medianMs, metricStr: `${gbps.toFixed(1)} GB/s`, cudaKey: "curand_sobol32_16m",
@@ -329,7 +332,7 @@ export async function runMilestone8() {
     const dSrc = uploadBuf(hSrc);
     const dDst = device.createBuffer({ size: total * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
 
-    const t = await timeGpuOp((enc) => wg.tensor.encodePermute2D(enc, { outer: N, rows: C, cols: HW, src: dSrc, dst: dDst }), { runs: 10, repsPerRun: 2 });
+    const t = await timeGpuOp((enc) => wg.tensor.encodePermute2D(enc, { outer: N, rows: C, cols: HW, src: dSrc, dst: dDst }), { runs: 10, repsPerRun: 10 });
     const gbps = (2 * total * 4 / (t.medianMs * 1e-3)) / 1e9;
     const got = await readBuf(dDst, 64 * HW * 4, Float32Array); // verify batch 0 completely!
     let maxErr = 0;
@@ -341,7 +344,7 @@ export async function runMilestone8() {
     }
     dSrc.destroy(); dDst.destroy();
     const pass = maxErr === 0;
-    m8.permute_4d_16m = { ms: t.medianMs, gbps, maxErr, pass };
+    m8.permute_4d_16m = { ms: t.medianMs, gbps, maxErr, repsPerRun: 10, pass };
     addRow({
       milestone: "M8", name: "4D Permute NCHW→NHWC (SMEM Tile)", size: "64×64×64×64 (16.8M)",
       wgMs: t.medianMs, metricStr: `${gbps.toFixed(1)} GB/s`, cudaKey: "cutensor_permute_16m",
@@ -367,7 +370,7 @@ export async function runMilestone8() {
     const dDst = device.createBuffer({ size: M * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const dDf = device.createBuffer({ size: M * 8, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
 
-    const t = await timeGpuOp((enc) => wg.tensor.encodeReduceContig(enc, { mOut: M, kRed: K, src: dSrc, dst: dDst, dstDf64: dDf, op: 0 }), { runs: 10, repsPerRun: 3 });
+    const t = await timeGpuOp((enc) => wg.tensor.encodeReduceContig(enc, { mOut: M, kRed: K, src: dSrc, dst: dDst, dstDf64: dDf, op: 0 }), { runs: 10, repsPerRun: 8 });
     const gbps = (M * K * 4 / (t.medianMs * 1e-3)) / 1e9;
     const gotDf = await readBuf(dDf, 32 * 8, Float32Array);
     dSrc.destroy(); dDst.destroy(); dDf.destroy();
@@ -375,7 +378,7 @@ export async function runMilestone8() {
     const relErr = Math.abs(row0Val - exactRow0) / exactRow0;
     // Condition number is ~5e5 (+1e6 + sum(1e-3) - 1e6): plain f32 loses ~50%, 48-bit df64 floor is ~1e-10!
     const pass = relErr < 1e-9;
-    m8.reduce_4d_df64 = { ms: t.medianMs, gbps, relErr, pass };
+    m8.reduce_4d_df64 = { ms: t.medianMs, gbps, relErr, repsPerRun: 8, pass };
     addRow({
       milestone: "M8", name: "4D Mode Reduce (df64 TwoSum)", size: "64⁴ → 64² (16.8M)",
       wgMs: t.medianMs, metricStr: `${gbps.toFixed(1)} GB/s`, cudaKey: "cutensor_reduce_16m",
@@ -393,7 +396,7 @@ export async function runMilestone8() {
     const dA = uploadBuf(hA), dB = uploadBuf(hB);
     const dC = device.createBuffer({ size: plan.M * plan.N * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
 
-    const t = await timeGpuOp((enc) => wg.tensor.encodeBatchedSgemm(enc, { batch: 1, M: plan.M, N: plan.N, K: plan.K, A: dA, B: dB, C: dC }), { runs: 12, repsPerRun: 5 });
+    const t = await timeGpuOp((enc) => wg.tensor.encodeBatchedSgemm(enc, { batch: 1, M: plan.M, N: plan.N, K: plan.K, A: dA, B: dB, C: dC }), { runs: 12, repsPerRun: 20 });
     const tflops = (2 * plan.M * plan.N * plan.K / (t.medianMs * 1e-3)) / 1e12;
     const got = await readBuf(dC, plan.M * plan.N * 4, Float32Array);
     dA.destroy(); dB.destroy(); dC.destroy();
@@ -409,7 +412,7 @@ export async function runMilestone8() {
     }
     const relL2 = Math.sqrt(err2 / Math.max(ref2, 1e-12));
     const pass = relL2 < 1e-5;
-    m8.contract_4d = { ms: t.medianMs, tflops, relL2, pass };
+    m8.contract_4d = { ms: t.medianMs, tflops, relL2, repsPerRun: 20, pass };
     addRow({
       milestone: "M8", name: 'einsum("ijkl,klmn->ijmn")', size: "16×16×32×32",
       wgMs: t.medianMs, metricStr: `${tflops.toFixed(2)} TFLOPS`, cudaKey: "cutensor_contract_4d",
@@ -427,7 +430,7 @@ export async function runMilestone8() {
     const dQ = uploadBuf(hQ), dK = uploadBuf(hK);
     const dOut = device.createBuffer({ size: B * M * N * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
 
-    const t = await timeGpuOp((enc) => wg.tensor.encodeBatchedSgemm(enc, { batch: B, M, N, K, A: dQ, B: dK, C: dOut, transB: true }), { runs: 12, repsPerRun: 4 });
+    const t = await timeGpuOp((enc) => wg.tensor.encodeBatchedSgemm(enc, { batch: B, M, N, K, A: dQ, B: dK, C: dOut, transB: true }), { runs: 12, repsPerRun: 10 });
     const tflops = (2 * B * M * N * K / (t.medianMs * 1e-3)) / 1e12;
     const got = await readBuf(dOut, M * N * 4, Float32Array); // verify batch 0
     dQ.destroy(); dK.destroy(); dOut.destroy();
@@ -443,7 +446,7 @@ export async function runMilestone8() {
     }
     const relL2 = Math.sqrt(err2 / Math.max(ref2, 1e-12));
     const pass = relL2 < 1e-5;
-    m8.batched_qk = { ms: t.medianMs, tflops, relL2, pass };
+    m8.batched_qk = { ms: t.medianMs, tflops, relL2, repsPerRun: 10, pass };
     addRow({
       milestone: "M8", name: 'Batched einsum("bhqd,bhkd->bhqk")', size: "96×256×256×64",
       wgMs: t.medianMs, metricStr: `${tflops.toFixed(2)} TFLOPS`, cudaKey: "cutensor_batched_qk",
@@ -535,7 +538,7 @@ export async function runMilestone9() {
     const dX = uploadBuf(hX), dW = uploadBuf(hW);
     const dY = device.createBuffer({ size: hX.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
 
-    const t = await timeGpuOp((enc) => wg.dnn.encodeDepthwiseConv2d3x3(enc, { N, Cin: C, Hin: H, Win: W, input: dX, weight: dW, output: dY }), { runs: 10, repsPerRun: 3 });
+    const t = await timeGpuOp((enc) => wg.dnn.encodeDepthwiseConv2d3x3(enc, { N, Cin: C, Hin: H, Win: W, input: dX, weight: dW, output: dY }), { runs: 10, repsPerRun: 8 });
     const gbps = (2 * hX.byteLength / (t.medianMs * 1e-3)) / 1e9;
     const got = await readBuf(dY, C * H * W * 4, Float32Array);
     dX.destroy(); dW.destroy(); dY.destroy();
@@ -558,7 +561,7 @@ export async function runMilestone9() {
       }
     }
     const pass = maxErr < 1e-5;
-    m9.dwconv2d = { ms: t.medianMs, gbps, maxErr, pass };
+    m9.dwconv2d = { ms: t.medianMs, gbps, maxErr, repsPerRun: 8, pass };
     addRow({
       milestone: "M9", name: "DepthwiseConv2D 3×3 (SMEM Halo)", size: "16×128 @ 56×56",
       wgMs: t.medianMs, metricStr: `${gbps.toFixed(1)} GB/s`, cudaKey: "cudnn_dwconv2d",
@@ -575,7 +578,7 @@ export async function runMilestone9() {
     const dX = uploadBuf(hX);
     const dY = device.createBuffer({ size: hX.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
 
-    const tSm = await timeGpuOp((enc) => wg.dnn.encodeSoftmax(enc, { rows: R, cols: C, input: dX, output: dY }), { runs: 12, repsPerRun: 4 });
+    const tSm = await timeGpuOp((enc) => wg.dnn.encodeSoftmax(enc, { rows: R, cols: C, input: dX, output: dY }), { runs: 12, repsPerRun: 25 });
     const gbpsSm = (2 * hX.byteLength / (tSm.medianMs * 1e-3)) / 1e9;
     const gotSm = await readBuf(dY, C * 4, Float32Array);
     let mx = -1e9; for (let j = 0; j < C; j++) mx = Math.max(mx, hX[j]);
@@ -586,17 +589,17 @@ export async function runMilestone9() {
       maxErrSm = Math.max(maxErrSm, Math.abs(gotSm[j] - Math.exp(hX[j] - mx) / sRef));
     }
     const passSm = maxErrSm < 1e-6 && Math.abs(sumGot - 1.0) < 1e-5;
-    m9.softmax = { ms: tSm.medianMs, gbps: gbpsSm, maxErr: maxErrSm, pass: passSm };
+    m9.softmax = { ms: tSm.medianMs, gbps: gbpsSm, maxErr: maxErrSm, repsPerRun: 25, pass: passSm };
     addRow({
       milestone: "M9", name: "Online Safe Softmax", size: "4096 × 1024",
       wgMs: tSm.medianMs, metricStr: `${gbpsSm.toFixed(1)} GB/s`, cudaKey: "cudnn_softmax_4096x1024",
       accuracy: `maxErr=${maxErrSm.toExponential(2)}`, pass: passSm,
     });
-    log(`[M9] Softmax 4096x1024: ${tSm.medianMs.toFixed(3)} ms (${gbpsSm.toFixed(1)} GB/s), maxErr=${maxErrSm.toExponential(2)}`);
+    log(`[M9] Softmax 4096x1024: ${tSm.medianMs.toFixed(3)} ms (${gbpsSm.toFixed(1)} GB/s, 25x bracket), maxErr=${maxErrSm.toExponential(2)}`);
 
     const hG = new Float32Array(C).fill(1.0), hBe = new Float32Array(C).fill(0.0);
     const dG = uploadBuf(hG), dBe = uploadBuf(hBe);
-    const tLn = await timeGpuOp((enc) => wg.dnn.encodeLayerNorm(enc, { rows: R, cols: C, input: dX, gamma: dG, beta: dBe, output: dY, eps: 1e-5 }), { runs: 12, repsPerRun: 4 });
+    const tLn = await timeGpuOp((enc) => wg.dnn.encodeLayerNorm(enc, { rows: R, cols: C, input: dX, gamma: dG, beta: dBe, output: dY, eps: 1e-5 }), { runs: 12, repsPerRun: 20 });
     const gbpsLn = (2 * hX.byteLength / (tLn.medianMs * 1e-3)) / 1e9;
     const gotLn = await readBuf(dY, C * 4, Float32Array);
     let m0 = 0; for (let j = 0; j < C; j++) m0 += hX[j]; m0 /= C;
@@ -605,13 +608,13 @@ export async function runMilestone9() {
     let maxErrLn = 0;
     for (let j = 0; j < C; j++) maxErrLn = Math.max(maxErrLn, Math.abs(gotLn[j] - (hX[j] - m0) * invS));
     const passLn = maxErrLn < 1e-5;
-    m9.layernorm = { ms: tLn.medianMs, gbps: gbpsLn, maxErr: maxErrLn, pass: passLn };
+    m9.layernorm = { ms: tLn.medianMs, gbps: gbpsLn, maxErr: maxErrLn, repsPerRun: 20, pass: passLn };
     addRow({
       milestone: "M9", name: "LayerNorm / LLaMA RMSNorm", size: "4096 × 1024",
       wgMs: tLn.medianMs, metricStr: `${gbpsLn.toFixed(1)} GB/s`, cudaKey: "cuda_layernorm_4096x1024",
       accuracy: `maxErr=${maxErrLn.toExponential(2)}`, pass: passLn,
     });
-    log(`[M9] LayerNorm 4096x1024: ${tLn.medianMs.toFixed(3)} ms (${gbpsLn.toFixed(1)} GB/s), maxErr=${maxErrLn.toExponential(2)}`);
+    log(`[M9] LayerNorm 4096x1024: ${tLn.medianMs.toFixed(3)} ms (${gbpsLn.toFixed(1)} GB/s, 20x bracket), maxErr=${maxErrLn.toExponential(2)}`);
     dX.destroy(); dY.destroy(); dG.destroy(); dBe.destroy();
 
     // MaxPool2D: 16 x 64 x 56 x 56 -> 28 x 28
@@ -621,7 +624,7 @@ export async function runMilestone9() {
     const dPX = uploadBuf(hPX);
     const dPY = device.createBuffer({ size: pN * pC * 28 * 28 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const dPA = device.createBuffer({ size: pN * pC * 28 * 28 * 4, usage: GPUBufferUsage.STORAGE });
-    const tMp = await timeGpuOp((enc) => wg.dnn.encodePool2d(enc, { N: pN, C: pC, Hin: pH, Win: pW, input: dPX, output: dPY, argmax: dPA }), { runs: 12, repsPerRun: 4 });
+    const tMp = await timeGpuOp((enc) => wg.dnn.encodePool2d(enc, { N: pN, C: pC, Hin: pH, Win: pW, input: dPX, output: dPY, argmax: dPA }), { runs: 12, repsPerRun: 40 });
     const gbpsMp = ((hPX.byteLength + pN * pC * 28 * 28 * 4) / (tMp.medianMs * 1e-3)) / 1e9;
     const gotMp = await readBuf(dPY, 28 * 28 * 4, Float32Array);
     dPX.destroy(); dPY.destroy(); dPA.destroy();
@@ -631,7 +634,7 @@ export async function runMilestone9() {
       maxErrMp = Math.max(maxErrMp, Math.abs(gotMp[r * 28 + c] - ref));
     }
     const passMp = maxErrMp === 0;
-    m9.maxpool2d = { ms: tMp.medianMs, gbps: gbpsMp, maxErr: maxErrMp, pass: passMp };
+    m9.maxpool2d = { ms: tMp.medianMs, gbps: gbpsMp, maxErr: maxErrMp, repsPerRun: 40, pass: passMp };
     addRow({
       milestone: "M9", name: "MaxPool2D 2×2 (+ Argmax)", size: "16×64 @ 56×56",
       wgMs: tMp.medianMs, metricStr: `${gbpsMp.toFixed(1)} GB/s`, cudaKey: "cudnn_maxpool2d",
@@ -655,7 +658,7 @@ export async function runMilestone9() {
 
     const t = await timeGpuOp((enc) => wg.dnn.encodeFlashAttention(enc, {
       batchHeads: BH, seqQ: S, seqK: S, causal: true, scale: 1.0 / Math.sqrt(D), Q: dQ, K: dK, V: dV, O: dO,
-    }), { runs: 8, repsPerRun: 1 });
+    }), { runs: 8, repsPerRun: 2 });
     const tflops = (2 * BH * S * S * D / (t.medianMs * 1e-3)) / 1e12; // causal = 0.5 * 4 * BH * S^2 * D
     const gotO = await readBuf(dO, S * D * 4, Float32Array); // verify head 0!
     dQ.destroy(); dK.destroy(); dV.destroy(); dO.destroy();
@@ -682,17 +685,77 @@ export async function runMilestone9() {
     }
     const relL2 = Math.sqrt(err2 / Math.max(ref2, 1e-12));
     const pass = relL2 < 1e-5;
-    m9.flash_attention = { ms: t.medianMs, tflops, relL2, pass };
+    m9.flash_attention = { ms: t.medianMs, tflops, relL2, vramMiB: 32, conventionalScoresMiB: 128, repsPerRun: 2, pass };
     addRow({
       milestone: "M9", name: "FlashAttention-2 (Causal, O(N) VRAM)", size: "4×8×1024×64",
       wgMs: t.medianMs, metricStr: `${tflops.toFixed(2)} TFLOPS`, cudaKey: "cuda_flashattn_4x8x1024x64",
-      accuracy: `relL2=${relL2.toExponential(2)}`, pass,
+      accuracy: `relL2=${relL2.toExponential(2)} (32 vs 128 MiB)`, pass,
     });
     log(`[M9] FlashAttention-2 (4x8x1024x64 causal): ${t.medianMs.toFixed(3)} ms (${tflops.toFixed(2)} TFLOPS), relL2=${relL2.toExponential(2)}`);
   }
 
   report.milestones.m9_wgdnn = m9;
   return m9;
+}
+
+// 9.5 Long-Context FlashAttention-2 Stress Test (4K & 8K Tokens — O(N) VRAM vs 2 GiB / 8 GiB OOM!)
+export async function runFlashAttentionLongContext() {
+  log("=== LONG-CONTEXT FLASHATTENTION-2 O(N)-VRAM STRESS TEST (S = 4096 & S = 8192) ===");
+  const out = {};
+  const BH = 32, D = 64;
+  for (const S of [4096, 8192]) {
+    const nEl = BH * S * D;
+    const vramMiB = (4 * nEl * 4) / (1024 * 1024); // Q, K, V, O total
+    const scoreMiB = (BH * S * S * 4) / (1024 * 1024); // materialized Q*K^T scores alone!
+    const hQ = new Float32Array(nEl), hK = new Float32Array(nEl), hV = new Float32Array(nEl);
+    for (let i = 0; i < nEl; i++) {
+      hQ[i] = Math.sin(i * 0.013) * 0.45;
+      hK[i] = Math.cos(i * 0.019) * 0.45;
+      hV[i] = Math.sin(i * 0.029 + 0.7) * 0.45;
+    }
+    const dQ = uploadBuf(hQ), dK = uploadBuf(hK), dV = uploadBuf(hV);
+    const dO = device.createBuffer({ size: nEl * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+
+    const t = await timeGpuOp((enc) => wg.dnn.encodeFlashAttention(enc, {
+      batchHeads: BH, seqQ: S, seqK: S, causal: true, scale: 1.0 / Math.sqrt(D), Q: dQ, K: dK, V: dV, O: dO,
+    }), { warmups: 1, runs: 4, repsPerRun: 1 });
+    const tflops = (2 * BH * S * S * D / (t.medianMs * 1e-3)) / 1e12;
+    const gotO = await readBuf(dO, S * D * 4, Float32Array); // verify head 0!
+    dQ.destroy(); dK.destroy(); dV.destroy(); dO.destroy();
+
+    const checkRows = S === 4096 ? [0, 127, 1023, 4095] : [0, 255, 2047, 8191];
+    let err2 = 0, ref2 = 0;
+    for (const qr of checkRows) {
+      const scores = new Float64Array(qr + 1);
+      let mx = -Infinity;
+      for (let kr = 0; kr <= qr; kr++) {
+        let dot = 0;
+        for (let d = 0; d < D; d++) dot += hQ[qr * D + d] * hK[kr * D + d];
+        scores[kr] = dot / Math.sqrt(D);
+        if (scores[kr] > mx) mx = scores[kr];
+      }
+      let lSum = 0;
+      for (let kr = 0; kr <= qr; kr++) { scores[kr] = Math.exp(scores[kr] - mx); lSum += scores[kr]; }
+      for (let d = 0; d < D; d++) {
+        let acc = 0;
+        for (let kr = 0; kr <= qr; kr++) acc += (scores[kr] / lSum) * hV[kr * D + d];
+        const diff = gotO[qr * D + d] - acc;
+        err2 += diff * diff; ref2 += acc * acc;
+      }
+    }
+    const relL2 = Math.sqrt(err2 / Math.max(ref2, 1e-12));
+    const pass = relL2 < 1e-5;
+    out[`fa2_${S}`] = { seq: S, ms: t.medianMs, tflops, relL2, vramMiB, conventionalScoresMiB: scoreMiB, pass };
+    addRow({
+      milestone: "M9+", name: `FlashAttention-2 Long Context (${S} tok)`, size: `4×8×${S}×64`,
+      wgMs: t.medianMs, metricStr: `${tflops.toFixed(2)} TFLOPS`,
+      cudaKey: null, refLabel: `Std Attn: ${(scoreMiB / 1024).toFixed(0)} GiB OOM!`, pctOverride: `${vramMiB} MiB O(N)`,
+      accuracy: `relL2=${relL2.toExponential(2)}`, pass,
+    });
+    log(`[M9+] FlashAttention-2 S=${S}: ${t.medianMs.toFixed(2)} ms (${tflops.toFixed(2)} TFLOPS), VRAM=${vramMiB} MiB vs ${scoreMiB} MiB std scores, relL2=${relL2.toExponential(2)}`);
+  }
+  report.milestones.m9_flash_attention_long = out;
+  return out;
 }
 
 // ============================================================================
@@ -756,8 +819,10 @@ export async function runMilestone10() {
     const dInitDist = uploadBuf(initDist, GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
     const dDist = device.createBuffer({ size: N * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     const dPar = device.createBuffer({ size: N * 4, usage: GPUBufferUsage.STORAGE });
-    const dChg = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const dChg = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    const dZero4 = uploadBuf(new Uint32Array([0]), GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
 
+    // 10.1a Apples-to-apples Fixed-Depth Zero-Sync BFS (bracketed 8x past Dawn 65.5us quantization!)
     const t = await timeGpuOp(async (enc) => {
       enc.copyBufferToBuffer(dInitDist, 0, dDist, 0, N * 4);
       const unis = [];
@@ -765,26 +830,76 @@ export async function runMilestone10() {
         unis.push(await wg.graph.encodeBfsStep(enc, { nVerts: N, level: lvl, rowPtr: dRow, colInd: dCol, dist: dDist, parent: dPar, changed: dChg }));
       }
       return unis;
-    }, { warmups: 2, runs: 8 });
+    }, { warmups: 2, runs: 8, repsPerRun: 8 });
     const gteps = (nnz / (t.medianMs * 1e-3)) / 1e9;
     const gpuDist = await readBuf(dDist, N * 4, Uint32Array);
-    dInitDist.destroy(); dDist.destroy(); dPar.destroy(); dChg.destroy();
 
     let mismatches = 0;
     for (let i = 0; i < N; i++) if (gpuDist[i] !== cpuDist[i]) mismatches++;
     const pass = mismatches === 0;
-    m10.graph_bfs_262k = { ms: t.medianMs, gteps, levels: maxLvl + 1, mismatches, pass };
+    m10.graph_bfs_262k = { ms: t.medianMs, gteps, levels: maxLvl + 1, mismatches, repsPerRun: 8, pass };
     addRow({
-      milestone: "M10", name: `wgGRAPH Frontier BFS (${maxLvl + 1} lvl)`, size: "262K V / 1.8M E",
+      milestone: "M10", name: `wgGRAPH BFS Fixed-Depth (${maxLvl + 1} lvl, 0 Sync)`, size: "262K V / 1.8M E",
       wgMs: t.medianMs, metricStr: `${gteps.toFixed(2)} GTEPS`, cudaKey: "cuda_graph_bfs_262k",
       accuracy: mismatches === 0 ? "100% Exact (0 diff)" : `${mismatches} diffs`, pass,
     });
-    log(`[M10] wgGRAPH BFS 262K (${maxLvl + 1} lvl): ${t.medianMs.toFixed(3)} ms (${gteps.toFixed(2)} GTEPS), mismatches=${mismatches}`);
+    log(`[M10] wgGRAPH BFS Fixed-Depth (${maxLvl + 1} lvl, 8x bracket): ${t.medianMs.toFixed(3)} ms (${gteps.toFixed(2)} GTEPS), mismatches=${mismatches}`);
+
+    // 10.1b Dynamic Early-Exit BFS (per-level GPU->CPU changed readback for unknown-diameter graphs!)
+    const dynTimes = [];
+    let dynLvls = 0;
+    for (let run = 0; run < 4; run++) {
+      const t0 = performance.now();
+      const enc0 = device.createCommandEncoder();
+      enc0.copyBufferToBuffer(dInitDist, 0, dDist, 0, N * 4);
+      device.queue.submit([enc0.finish()]);
+      let lvl = 0, chg = 1;
+      while (chg && lvl < 64) {
+        const encL = device.createCommandEncoder();
+        encL.copyBufferToBuffer(dZero4, 0, dChg, 0, 4);
+        const uL = await wg.graph.encodeBfsStep(encL, { nVerts: N, level: lvl, rowPtr: dRow, colInd: dCol, dist: dDist, parent: dPar, changed: dChg });
+        device.queue.submit([encL.finish()]);
+        const flag = await readBuf(dChg, 4, Uint32Array);
+        uL.destroy();
+        chg = flag[0];
+        lvl++;
+      }
+      dynLvls = lvl;
+      if (run > 0) dynTimes.push(performance.now() - t0);
+    }
+    const msDyn = median(dynTimes);
+    const gtepsDyn = (nnz / (msDyn * 1e-3)) / 1e9;
+    m10.graph_bfs_262k_dyn = { ms: msDyn, gteps: gtepsDyn, levels: dynLvls, pass: dynLvls === maxLvl + 1 };
+    addRow({
+      milestone: "M10", name: `wgGRAPH BFS Dynamic (${dynLvls} lvl, Host Sync)`, size: "262K V / 1.8M E",
+      wgMs: msDyn, metricStr: `${gtepsDyn.toFixed(2)} GTEPS`, cudaKey: "cuda_graph_bfs_262k_dyn",
+      accuracy: `Auto-stop @ lvl ${dynLvls}`, pass: dynLvls === maxLvl + 1,
+    });
+    log(`[M10] wgGRAPH BFS Dynamic Early-Exit (${dynLvls} lvl): ${msDyn.toFixed(3)} ms (${gtepsDyn.toFixed(2)} GTEPS)`);
+
+    dInitDist.destroy(); dDist.destroy(); dPar.destroy(); dChg.destroy(); dZero4.destroy();
   }
 
-  // 10.2 PageRank (30 iterations on 262K nodes / 1.8M edges via warp-coalesced SELL-32!)
+  // 10.2 True Column-Stochastic PageRank (Transposed Incoming Edges M^T -> SELL-32, 30 iters + Full CPU FP64 Parity!)
   {
-    const sell = csrToSell32(N, rowPtr, colInd, edgeW);
+    // Transpose normalized outgoing adjacency M -> incoming M^T so row v aggregates r[u] / outdeg(u) for all u -> v!
+    const inDeg = new Uint32Array(N);
+    for (let e = 0; e < nnz; e++) inDeg[colInd[e]]++;
+    const inRowPtr = new Uint32Array(N + 1);
+    for (let i = 0; i < N; i++) inRowPtr[i + 1] = inRowPtr[i] + inDeg[i];
+    const inColInd = new Uint32Array(nnz);
+    const inVal = new Float32Array(nnz);
+    const cursor = inRowPtr.slice();
+    for (let u = 0; u < N; u++) {
+      for (let e = rowPtr[u]; e < rowPtr[u + 1]; e++) {
+        const v = colInd[e];
+        const pos = cursor[v]++;
+        inColInd[pos] = u;
+        inVal[pos] = edgeW[e];
+      }
+    }
+
+    const sell = csrToSell32(N, inRowPtr, inColInd, inVal);
     const dSliceOff = uploadBuf(sell.sliceOff);
     const dSellCol = uploadBuf(sell.sellCol);
     const dSellVal = uploadBuf(sell.sellVal);
@@ -804,20 +919,50 @@ export async function runMilestone10() {
         }));
       }
       return unis;
-    }, { warmups: 2, runs: 8 });
+    }, { warmups: 2, runs: 8, repsPerRun: 3 });
     const meps = (30 * nnz / (t.medianMs * 1e-3)) / 1e6;
     const gpuPr = await readBuf(dR0, N * 4, Float32Array);
     dSliceOff.destroy(); dSellCol.destroy(); dSellVal.destroy(); dInitPr.destroy(); dR0.destroy(); dR1.destroy();
 
-    let sumPr = 0; for (let i = 0; i < N; i++) sumPr += gpuPr[i];
-    const pass = Number.isFinite(sumPr) && sumPr > 0.85 && sumPr < 1.15;
-    m10.graph_pagerank_262k = { ms: t.medianMs, meps, sumPr, pass };
+    // Independent exact FP64 CPU PageRank verification across ALL 262,144 nodes!
+    let cpuA = new Float64Array(N).fill(1.0 / N);
+    let cpuB = new Float64Array(N);
+    const baseTele = 0.15 / N;
+    for (let it = 0; it < 30; it++) {
+      for (let v = 0; v < N; v++) {
+        let s = 0.0;
+        for (let e = inRowPtr[v]; e < inRowPtr[v + 1]; e++) s += inVal[e] * cpuA[inColInd[e]];
+        cpuB[v] = baseTele + 0.85 * s;
+      }
+      [cpuA, cpuB] = [cpuB, cpuA];
+    }
+    let sumPr = 0, minPr = Infinity, maxPr = -Infinity, err2 = 0, ref2 = 0, statL1 = 0;
+    for (let v = 0; v < N; v++) {
+      const g = gpuPr[v], ref = cpuA[v];
+      sumPr += g;
+      if (g < minPr) minPr = g;
+      if (g > maxPr) maxPr = g;
+      const d = g - ref;
+      err2 += d * d; ref2 += ref * ref;
+      // Stationary residual ||r_30 - P*r_30||_1 on sample stride-8 for instant check
+      if ((v & 7) === 0) {
+        let s = 0.0;
+        for (let e = inRowPtr[v]; e < inRowPtr[v + 1]; e++) s += inVal[e] * gpuPr[inColInd[e]];
+        statL1 += Math.abs(g - (baseTele + 0.85 * s)) * 8;
+      }
+    }
+    const relL2 = Math.sqrt(err2 / Math.max(ref2, 1e-30));
+    const nonUniform = maxPr > minPr * 1.5;
+    const pass = Number.isFinite(sumPr) && Math.abs(sumPr - 1.0) < 1e-3 && relL2 < 1e-5 && nonUniform;
+    m10.graph_pagerank_262k = {
+      ms: t.medianMs, meps, sumPr, minPr, maxPr, relL2VsFp64: relL2, stationaryL1: statL1, repsPerRun: 3, pass,
+    };
     addRow({
-      milestone: "M10", name: "wgGRAPH PageRank SELL-32 (30 iters)", size: "262K V / 1.8M E",
+      milestone: "M10", name: "wgGRAPH PageRank SELL-32 (M^T, 30 it)", size: "262K V / 1.8M E",
       wgMs: t.medianMs, metricStr: `${(meps / 1000).toFixed(1)} GE/s`, cudaKey: "cuda_graph_pagerank_262k",
-      accuracy: `Σrank=${sumPr.toFixed(4)}`, pass,
+      accuracy: `relL2=${relL2.toExponential(2)} Σ=${sumPr.toFixed(4)}`, pass,
     });
-    log(`[M10] wgGRAPH PageRank SELL-32 262K (30 iters): ${t.medianMs.toFixed(3)} ms, sum=${sumPr.toFixed(4)}`);
+    log(`[M10] wgGRAPH PageRank M^T SELL-32 262K (30 iters): ${t.medianMs.toFixed(3)} ms, relL2=${relL2.toExponential(2)}, min=${minPr.toExponential(2)}, max=${maxPr.toExponential(2)}, statL1=${statL1.toExponential(2)}`);
   }
 
   // 10.3 Shiloach-Vishkin Connected Components + Exact Triangle Counting & Jaccard (on 4096-node multi-component test!)
@@ -856,13 +1001,13 @@ export async function runMilestone10() {
       }
       unis.push(await wg.graph.encodeTriangleJaccard(enc, { nVerts: Vc, rowPtr: dRpC, colInd: dCiC, triCountBuf: dTri, jaccardOut: dJac }));
       return unis;
-    }, { warmups: 2, runs: 8 });
+    }, { warmups: 2, runs: 8, repsPerRun: 25 });
 
     const parOut = await readBuf(dParC, Vc * 4, Uint32Array);
     const triOut = await readBuf(dTri, 4, Uint32Array);
     const nComps = new Set(parOut).size;
     const pass = nComps === 4 && triOut[0] === 4096;
-    m10.graph_cc_tri = { ms: t.medianMs, nComps, triangles: triOut[0], pass };
+    m10.graph_cc_tri = { ms: t.medianMs, nComps, triangles: triOut[0], repsPerRun: 25, pass };
     addRow({
       milestone: "M10", name: "wgGRAPH CC + Triangles + Jaccard", size: "4K V / 4 comps",
       wgMs: t.medianMs, metricStr: `${triOut[0]} tris`, cudaKey: "cuda_graph_cc_tri",
@@ -892,6 +1037,8 @@ export async function runMilestone10() {
     const dValsB = device.createBuffer({ size: nPts * 4, usage: GPUBufferUsage.STORAGE });
     const dPtsSorted = device.createBuffer({ size: nPts * 16, usage: GPUBufferUsage.STORAGE });
     const dNodes = device.createBuffer({ size: (2 * nPts - 1) * 48, usage: GPUBufferUsage.STORAGE }); // BvhNode = 48 bytes
+    const dReadyA = device.createBuffer({ size: (nPts - 1) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const dReadyB = device.createBuffer({ size: (nPts - 1) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const dKnnIdx = device.createBuffer({ size: nPts * kNn * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const dKnnD2 = device.createBuffer({ size: nPts * kNn * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
 
@@ -974,27 +1121,27 @@ export async function runMilestone10() {
       return unis;
     };
 
-    // Time full LBVH rebuild (Morton + Radix Sort + Karras + AABB Refit)
+    // Time full race-free LBVH rebuild (Morton + Radix Sort + Karras + Double-Buffered AABB Refit, 6x bracket!)
     const tBuild = await timeGpuOp(async (enc) => {
       const u1 = await wg.spatial.encodeMorton3D(enc, { nPts, ptsIn: dPts, keysOut: dKeysA, valsOut: dValsA });
       const uS = await encodeRadixSort(enc);
       const u2 = await wg.spatial.encodeReorderInitLeaves(enc, { nPts, ptsIn: dPts, sortedIdx: dValsA, ptsSorted: dPtsSorted, nodes: dNodes });
       const u3 = await wg.spatial.encodeLbvhBuild(enc, { nPts, sortedKeys: dKeysA, nodes: dNodes });
-      const u4 = await wg.spatial.encodeLbvhRefitWaves(enc, { nPts, nodes: dNodes, waves: 36 });
+      const u4 = await wg.spatial.encodeLbvhRefitWaves(enc, { nPts, nodes: dNodes, waves: 36, readyA: dReadyA, readyB: dReadyB });
       return [u1, ...uS, u2, u3, u4];
-    }, { warmups: 2, runs: 8 });
+    }, { warmups: 2, runs: 8, repsPerRun: 6 });
 
-    // Time Exact k=8 k-NN traversal across ALL 65,536 3D points!
+    // Time Exact k=8 k-NN traversal across ALL 65,536 3D points (4x bracket!)
     const tKnn = await timeGpuOp((enc) => wg.spatial.encodeLbvhKnn8(enc, {
       nPts, nQueries: nPts, kNn, nodes: dNodes, queries: dPts, knnIdx: dKnnIdx, knnD2: dKnnD2,
-    }), { warmups: 2, runs: 10 });
+    }), { warmups: 2, runs: 8, repsPerRun: 4 });
 
-    const gotIdx = await readBuf(dKnnIdx, 64 * kNn * 4, Uint32Array);
-    const gotD2 = await readBuf(dKnnD2, 64 * kNn * 4, Float32Array);
+    const nValQueries = 128;
+    const gotD2 = await readBuf(dKnnD2, nValQueries * kNn * 4, Float32Array);
 
-    // Exact brute-force CPU k-NN verification on 32 queries (100% exact recall check!)
-    let exactMatches = 0, totalChecks = 32 * kNn;
-    for (let q = 0; q < 32; q++) {
+    // Exact brute-force CPU k-NN verification on 128 queries (1,024 neighbor checks -> 100% exact recall!)
+    let exactMatches = 0, totalChecks = nValQueries * kNn;
+    for (let q = 0; q < nValQueries; q++) {
       const qx = hPts[q * 4], qy = hPts[q * 4 + 1], qz = hPts[q * 4 + 2];
       const top = [];
       for (let i = 0; i < nPts; i++) {
@@ -1014,20 +1161,23 @@ export async function runMilestone10() {
     }
     const recall = (exactMatches / totalChecks) * 100;
     const passKnn = recall === 100;
-    m10.lbvh_build = { ms: tBuild.medianMs, mPtsPerSec: (nPts / (tBuild.medianMs * 1e-3)) / 1e6, pass: true };
-    m10.lbvh_knn8 = { ms: tKnn.medianMs, mQueriesPerSec: (nPts / (tKnn.medianMs * 1e-3)) / 1e6, recallPct: recall, pass: passKnn };
+    m10.lbvh_build = { ms: tBuild.medianMs, mPtsPerSec: (nPts / (tBuild.medianMs * 1e-3)) / 1e6, raceFreeDoubleBuffered: true, repsPerRun: 6, pass: true };
+    m10.lbvh_knn8 = {
+      ms: tKnn.medianMs, mQueriesPerSec: (nPts / (tKnn.medianMs * 1e-3)) / 1e6,
+      recallPct: recall, validationSampleCount: totalChecks, repsPerRun: 4, pass: passKnn,
+    };
     addRow({
       milestone: "M10", name: "wgSPATIAL Morton+Radix+Karras LBVH", size: "65,536 3D pts",
       wgMs: tBuild.medianMs, metricStr: `${m10.lbvh_build.mPtsPerSec.toFixed(1)} Mpts/s`, cudaKey: "cuda_spatial_lbvh_build",
-      accuracy: "Full GPU Hierarchy Built", pass: true,
+      accuracy: "Race-Free Double-Buf Refit", pass: true,
     });
     addRow({
       milestone: "M10", name: "wgSPATIAL Exact LBVH k-NN (k=8)", size: "65K × 65K 3D",
       wgMs: tKnn.medianMs, metricStr: `${m10.lbvh_knn8.mQueriesPerSec.toFixed(1)} Mq/s`, cudaKey: "cuda_spatial_lbvh_knn8",
       accuracy: `Recall=${recall.toFixed(1)}% (${exactMatches}/${totalChecks})`, pass: passKnn,
     });
-    log(`[M10] wgSPATIAL LBVH Build (65K 3D): ${tBuild.medianMs.toFixed(3)} ms | Exact k=8 k-NN: ${tKnn.medianMs.toFixed(3)} ms (Recall ${recall.toFixed(1)}%)`);
-    [dPts, dKeysA, dValsA, dKeysB, dValsB, dPtsSorted, dNodes, dKnnIdx, dKnnD2, dHist, dScanSum, dScanSumOff, dScanOff].forEach((b) => b.destroy());
+    log(`[M10] wgSPATIAL LBVH Build (65K 3D, race-free 6x bracket): ${tBuild.medianMs.toFixed(3)} ms | Exact k=8 k-NN (4x bracket): ${tKnn.medianMs.toFixed(3)} ms (Recall ${recall.toFixed(1)}%)`);
+    [dPts, dKeysA, dValsA, dKeysB, dValsB, dPtsSorted, dNodes, dReadyA, dReadyB, dKnnIdx, dKnnD2, dHist, dScanSum, dScanSumOff, dScanOff].forEach((b) => b.destroy());
   }
 
   // 10.5 wgSPATIAL Point-in-Polygon (1M pts x 64V) + Haversine Geodesic Distance
@@ -1047,7 +1197,7 @@ export async function runMilestone10() {
     const dPts = uploadBuf(hPts), dPoly = uploadBuf(hPoly);
     const dOut = device.createBuffer({ size: NP * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
 
-    const t = await timeGpuOp((enc) => wg.spatial.encodePointInPolygon(enc, { nPts: NP, nVerts: NV, pts: dPts, poly: dPoly, outU32: dOut }), { runs: 12, repsPerRun: 4 });
+    const t = await timeGpuOp((enc) => wg.spatial.encodePointInPolygon(enc, { nPts: NP, nVerts: NV, pts: dPts, poly: dPoly, outU32: dOut }), { runs: 12, repsPerRun: 10 });
     const mpps = (NP / (t.medianMs * 1e-3)) / 1e6;
     const got = await readBuf(dOut, 2048 * 4, Uint32Array);
     dPts.destroy(); dPoly.destroy(); dOut.destroy();
@@ -1064,7 +1214,7 @@ export async function runMilestone10() {
       if (got[i] !== ins) diff++;
     }
     const pass = diff === 0;
-    m10.spatial_pip_1m = { ms: t.medianMs, mpps, diff, pass };
+    m10.spatial_pip_1m = { ms: t.medianMs, mpps, diff, validationSampleCount: 2048, repsPerRun: 10, pass };
     addRow({
       milestone: "M10", name: "wgSPATIAL Point-in-Polygon (64V)", size: "1,048,576 pts",
       wgMs: t.medianMs, metricStr: `${mpps.toFixed(1)} Mpts/s`, cudaKey: "cuda_spatial_pip_1m",
@@ -1191,6 +1341,7 @@ async function init() {
     $("btn-m7").onclick = () => runMilestone7().then(() => { $("json-out").textContent = JSON.stringify(report, null, 2); });
     $("btn-m8").onclick = () => runMilestone8().then(() => { $("json-out").textContent = JSON.stringify(report, null, 2); });
     $("btn-m9").onclick = () => runMilestone9().then(() => { $("json-out").textContent = JSON.stringify(report, null, 2); });
+    $("btn-fa2-long").onclick = () => runFlashAttentionLongContext().then(() => { $("json-out").textContent = JSON.stringify(report, null, 2); });
     $("btn-m10").onclick = () => runMilestone10().then(() => { $("json-out").textContent = JSON.stringify(report, null, 2); });
     $("btn-copy").onclick = () => navigator.clipboard?.writeText(JSON.stringify(report, null, 2));
 

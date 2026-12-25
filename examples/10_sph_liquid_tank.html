@@ -574,6 +574,8 @@ fn fs_pt(in: PtOut) -> @location(0) vec4<f32> {
       const dValsB = device.createBuffer({ size: N_PTS * 4, usage: GPUBufferUsage.STORAGE });
       const dPtsSorted = device.createBuffer({ size: N_PTS * 16, usage: GPUBufferUsage.STORAGE });
       const dNodes = device.createBuffer({ size: (2 * N_PTS - 1) * 48, usage: GPUBufferUsage.STORAGE });
+      const dReadyA = device.createBuffer({ size: (N_PTS - 1) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const dReadyB = device.createBuffer({ size: (N_PTS - 1) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
       const nTiles = Math.ceil(N_PTS / 256);
       const hLen = nTiles * 16, nVec4 = hLen >>> 2, nScanBlk = Math.ceil(nVec4 / 256);
@@ -771,7 +773,7 @@ fn fs_pt(in: PtOut) -> @location(0) vec4<f32> {
             nPts: N_PTS, ptsIn: dPosT, sortedIdx: dValsA, ptsSorted: dPtsSorted, nodes: dNodes,
           }));
           temps.push(await wg.spatial.encodeLbvhBuild(enc, { nPts: N_PTS, sortedKeys: dKeysA, nodes: dNodes }));
-          temps.push(await wg.spatial.encodeLbvhRefitWaves(enc, { nPts: N_PTS, nodes: dNodes, waves: 44 }));
+          temps.push(await wg.spatial.encodeLbvhRefitWaves(enc, { nPts: N_PTS, nodes: dNodes, waves: 44, readyA: dReadyA, readyB: dReadyB }));
 
           let p = enc.beginComputePass(); p.setPipeline(pipeDens); p.setBindGroup(0, bgDens); p.dispatchWorkgroups(wgN); p.end();
           p = enc.beginComputePass(); p.setPipeline(pipeInt); p.setBindGroup(0, bgInt); p.dispatchWorkgroups(wgN); p.end();

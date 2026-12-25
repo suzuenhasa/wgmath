@@ -110,6 +110,12 @@ __global__ void bfs_step_kernel(const int* __restrict__ rowPtr, const int* __res
   }
 }
 
+// PageRank teleportation step: r[i] = base + r[i]  (where base = (1 - alpha) / N)
+__global__ void pagerank_teleport_kernel(float* __restrict__ r, int n, float base) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i < n) r[i] += base;
+}
+
 // 2D Point-in-Polygon ray-casting baseline (1M pts x 64-vertex polygon)
 __global__ void pip_kernel(const float2* __restrict__ pts, const float2* __restrict__ poly,
                            uint32_t* __restrict__ out, int nPts, int nVerts) {
@@ -300,21 +306,42 @@ int main() {
       }
     }
     int nnz = (int)colInd.size();
-    int *dRow, *dCol, *dDist, *dChg;
-    float *dVal, *dR0, *dR1;
+    // Build transposed incoming-edge CSR (inRowPtr, inColInd, inVal) for true column-stochastic PageRank:
+    // row v stores sources u with weight 1 / outdeg(u) -> r_new[v] = (1-a)/N + a * sum_{u->v} (r[u] / outdeg(u))!
+    std::vector<int> inDeg(N, 0);
+    for (int e = 0; e < nnz; ++e) inDeg[colInd[e]]++;
+    std::vector<int> inRowPtr(N + 1, 0);
+    for (int i = 0; i < N; ++i) inRowPtr[i + 1] = inRowPtr[i] + inDeg[i];
+    std::vector<int> inColInd(nnz), cursor = inRowPtr;
+    std::vector<float> inVals(nnz);
+    for (int u = 0; u < N; ++u) {
+      for (int e = rowPtr[u]; e < rowPtr[u + 1]; ++e) {
+        int v = colInd[e];
+        int pos = cursor[v]++;
+        inColInd[pos] = u;
+        inVals[pos] = vals[e];
+      }
+    }
+
+    int *dRow, *dCol, *dInRow, *dInCol, *dDist, *dChg;
+    float *dInVal, *dR0, *dR1;
     CHECK_CUDA(cudaMalloc(&dRow, (N + 1) * 4));
     CHECK_CUDA(cudaMalloc(&dCol, nnz * 4));
-    CHECK_CUDA(cudaMalloc(&dVal, nnz * 4));
+    CHECK_CUDA(cudaMalloc(&dInRow, (N + 1) * 4));
+    CHECK_CUDA(cudaMalloc(&dInCol, nnz * 4));
+    CHECK_CUDA(cudaMalloc(&dInVal, nnz * 4));
     CHECK_CUDA(cudaMalloc(&dDist, N * 4));
     CHECK_CUDA(cudaMalloc(&dChg, 4));
     CHECK_CUDA(cudaMalloc(&dR0, N * 4));
     CHECK_CUDA(cudaMalloc(&dR1, N * 4));
     CHECK_CUDA(cudaMemcpy(dRow, rowPtr.data(), (N + 1) * 4, cudaMemcpyHostToDevice));
     CHECK_CUDA(cudaMemcpy(dCol, colInd.data(), nnz * 4, cudaMemcpyHostToDevice));
-    CHECK_CUDA(cudaMemcpy(dVal, vals.data(), nnz * 4, cudaMemcpyHostToDevice));
+    CHECK_CUDA(cudaMemcpy(dInRow, inRowPtr.data(), (N + 1) * 4, cudaMemcpyHostToDevice));
+    CHECK_CUDA(cudaMemcpy(dInCol, inColInd.data(), nnz * 4, cudaMemcpyHostToDevice));
+    CHECK_CUDA(cudaMemcpy(dInVal, inVals.data(), nnz * 4, cudaMemcpyHostToDevice));
 
-    // BFS benchmark
-    auto run_bfs = [&]() {
+    // BFS benchmark #1: Dynamic early-exit (per-level host sync)
+    auto run_bfs_dyn = [&]() {
       CHECK_CUDA(cudaMemset(dDist, 0xff, N * 4));
       int zero = 0;
       CHECK_CUDA(cudaMemcpy(dDist, &zero, 4, cudaMemcpyHostToDevice));
@@ -328,38 +355,71 @@ int main() {
       }
       return level;
     };
-    int levels = run_bfs();
+    int levels = run_bfs_dyn();
     timer.start();
-    for (int i = 0; i < 10; ++i) run_bfs();
-    double msBfs = timer.stop_ms() / 10.0;
-    double gteps = (nnz / (msBfs * 1e-3)) / 1e9;
-    std::printf("[cuGraph]  BFS 262k (%d lvl, %dM E): %7.3f ms -> %7.2f GTEPS\n", levels, nnz/1000000, msBfs, gteps);
-    results.push_back({"cuda_graph_bfs_262k", "CUDA Frontier BFS", "262k V / 1.8M E", msBfs, gteps, "GTEPS"});
+    for (int i = 0; i < 10; ++i) run_bfs_dyn();
+    double msBfsDyn = timer.stop_ms() / 10.0;
+    double gtepsDyn = (nnz / (msBfsDyn * 1e-3)) / 1e9;
+    std::printf("[cuGraph]  BFS 262k Dynamic (%d lvl, host sync): %7.3f ms -> %7.2f GTEPS\n", levels, msBfsDyn, gtepsDyn);
+    results.push_back({"cuda_graph_bfs_262k_dyn", "CUDA Frontier BFS (Dynamic Sync)", "262k V / 1.8M E", msBfsDyn, gtepsDyn, "GTEPS"});
 
-    // PageRank 30 iters via cuSPARSE SpMV
+    // BFS benchmark #2: Fixed-depth zero-sync (exact apples-to-apples match with zero-sync WebGPU!)
+    int *dZeroSrc;
+    CHECK_CUDA(cudaMalloc(&dZeroSrc, 4));
+    CHECK_CUDA(cudaMemset(dZeroSrc, 0, 4));
+    auto run_bfs_fixed = [&]() {
+      CHECK_CUDA(cudaMemsetAsync(dDist, 0xff, N * 4));
+      CHECK_CUDA(cudaMemcpyAsync(dDist, dZeroSrc, 4, cudaMemcpyDeviceToDevice));
+      for (int lv = 0; lv < levels; ++lv) {
+        bfs_step_kernel<<<(N + 255) / 256, 256>>>(dRow, dCol, dDist, dChg, N, lv);
+      }
+    };
+    for (int w = 0; w < 3; ++w) run_bfs_fixed();
+    CHECK_CUDA(cudaDeviceSynchronize());
+    timer.start();
+    for (int i = 0; i < 20; ++i) run_bfs_fixed();
+    double msBfsFix = timer.stop_ms() / 20.0;
+    double gtepsFix = (nnz / (msBfsFix * 1e-3)) / 1e9;
+    std::printf("[cuGraph]  BFS 262k Fixed-Depth (%d lvl, 0 sync): %7.3f ms -> %7.2f GTEPS\n", levels, msBfsFix, gtepsFix);
+    results.push_back({"cuda_graph_bfs_262k", "CUDA Frontier BFS (Fixed 0-Sync)", "262k V / 1.8M E", msBfsFix, gtepsFix, "GTEPS"});
+    cudaFree(dZeroSrc);
+
+    // PageRank 30 iters via cuSPARSE SpMV on transposed incoming matrix + teleportation term!
     cusparseHandle_t csp;
     CHECK_CUSPARSE(cusparseCreate(&csp));
     cusparseSpMatDescr_t matA;
     cusparseDnVecDescr_t vecX, vecY;
-    CHECK_CUSPARSE(cusparseCreateCsr(&matA, N, N, nnz, dRow, dCol, dVal, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_BASE_ZERO, CUDA_R_32F));
+    CHECK_CUSPARSE(cusparseCreateCsr(&matA, N, N, nnz, dInRow, dInCol, dInVal, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_BASE_ZERO, CUDA_R_32F));
     CHECK_CUSPARSE(cusparseCreateDnVec(&vecX, N, dR0, CUDA_R_32F));
     CHECK_CUSPARSE(cusparseCreateDnVec(&vecY, N, dR1, CUDA_R_32F));
     float alpha = 0.85f, beta = 0.0f;
+    float teleport = (1.0f - alpha) / (float)N;
     size_t spWsBytes = 0;
     CHECK_CUSPARSE(cusparseSpMV_bufferSize(csp, CUSPARSE_OPERATION_NON_TRANSPOSE, &alpha, matA, vecX, &beta, vecY, CUDA_R_32F, CUSPARSE_SPMV_ALG_DEFAULT, &spWsBytes));
     void *dSpWs = nullptr;
     if (spWsBytes > 0) CHECK_CUDA(cudaMalloc(&dSpWs, spWsBytes));
     std::vector<float> hInit(N, 1.0f / N);
     CHECK_CUDA(cudaMemcpy(dR0, hInit.data(), N * 4, cudaMemcpyHostToDevice));
-    for (int w = 0; w < 5; ++w) CHECK_CUSPARSE(cusparseSpMV(csp, CUSPARSE_OPERATION_NON_TRANSPOSE, &alpha, matA, vecX, &beta, vecY, CUDA_R_32F, CUSPARSE_SPMV_ALG_DEFAULT, dSpWs));
+    for (int w = 0; w < 5; ++w) {
+      CHECK_CUSPARSE(cusparseSpMV(csp, CUSPARSE_OPERATION_NON_TRANSPOSE, &alpha, matA, vecX, &beta, vecY, CUDA_R_32F, CUSPARSE_SPMV_ALG_DEFAULT, dSpWs));
+      pagerank_teleport_kernel<<<(N + 255) / 256, 256>>>(dR1, N, teleport);
+    }
     CHECK_CUDA(cudaDeviceSynchronize());
+    CHECK_CUDA(cudaMemcpy(dR0, hInit.data(), N * 4, cudaMemcpyHostToDevice));
     timer.start();
     for (int it = 0; it < 30; ++it) {
+      float* dstPtr = (it & 1) ? dR0 : dR1;
       CHECK_CUSPARSE(cusparseSpMV(csp, CUSPARSE_OPERATION_NON_TRANSPOSE, &alpha, matA, (it & 1) ? vecY : vecX, &beta, (it & 1) ? vecX : vecY, CUDA_R_32F, CUSPARSE_SPMV_ALG_DEFAULT, dSpWs));
+      pagerank_teleport_kernel<<<(N + 255) / 256, 256>>>(dstPtr, N, teleport);
     }
     double msPr = timer.stop_ms();
-    std::printf("[cuGraph]  PageRank 262k (30 iters):   %7.3f ms -> %7.1f M-edges/s\n", msPr, (30.0 * nnz / (msPr * 1e-3)) / 1e6);
-    results.push_back({"cuda_graph_pagerank_262k", "cuSPARSE PageRank (30 iters)", "262k V / 1.8M E", msPr, (30.0 * nnz / (msPr * 1e-3)) / 1e6, "ME/s"});
+    std::vector<float> hPr(N);
+    CHECK_CUDA(cudaMemcpy(hPr.data(), dR0, N * 4, cudaMemcpyDeviceToHost));
+    double prSum = 0.0; float prMin = 1e9f, prMax = -1e9f;
+    for (int i = 0; i < N; ++i) { prSum += hPr[i]; if (hPr[i] < prMin) prMin = hPr[i]; if (hPr[i] > prMax) prMax = hPr[i]; }
+    std::printf("[cuGraph]  PageRank 262k (30 iters, M^T+tele): %7.3f ms -> %7.1f ME/s (sum=%.4f min=%.3e max=%.3e)\n",
+                msPr, (30.0 * nnz / (msPr * 1e-3)) / 1e6, prSum, prMin, prMax);
+    results.push_back({"cuda_graph_pagerank_262k", "cuSPARSE PageRank (30 iters, M^T+tele)", "262k V / 1.8M E", msPr, (30.0 * nnz / (msPr * 1e-3)) / 1e6, "ME/s"});
 
     // Spatial: 1M Point-in-Polygon (64-vertex polygon)
     const int NP = 1048576, NV = 64;
@@ -385,7 +445,7 @@ int main() {
     std::printf("[cuSpatial] Point-in-Polygon 1M x 64V: %7.3f ms -> %7.1f Mpts/s\n", msPip, mpps);
     results.push_back({"cuda_spatial_pip_1m", "CUDA Point-in-Polygon (64V)", "1,048,576 pts", msPip, mpps, "Mpts/s"});
 
-    cudaFree(dRow); cudaFree(dCol); cudaFree(dVal); cudaFree(dDist); cudaFree(dChg); cudaFree(dR0); cudaFree(dR1);
+    cudaFree(dRow); cudaFree(dCol); cudaFree(dInRow); cudaFree(dInCol); cudaFree(dInVal); cudaFree(dDist); cudaFree(dChg); cudaFree(dR0); cudaFree(dR1);
     if (dSpWs) cudaFree(dSpWs);
     cusparseDestroySpMat(matA); cusparseDestroyDnVec(vecX); cusparseDestroyDnVec(vecY); cusparseDestroy(csp);
     cudaFree(dPts); cudaFree(dPoly); cudaFree(dPipOut);

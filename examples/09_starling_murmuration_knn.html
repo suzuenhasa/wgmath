@@ -414,6 +414,8 @@ fn fs_bird(in: BirdOut) -> @location(0) vec4<f32> {
       const dValsB = device.createBuffer({ size: N_AGENTS * 4, usage: GPUBufferUsage.STORAGE });
       const dPtsSorted = device.createBuffer({ size: N_AGENTS * 16, usage: GPUBufferUsage.STORAGE });
       const dNodes = device.createBuffer({ size: (2 * N_AGENTS - 1) * 48, usage: GPUBufferUsage.STORAGE });
+      const dReadyA = device.createBuffer({ size: (N_AGENTS - 1) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const dReadyB = device.createBuffer({ size: (N_AGENTS - 1) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       const dKnnIdx = device.createBuffer({ size: N_AGENTS * 8 * 4, usage: GPUBufferUsage.STORAGE });
       const dKnnD2 = device.createBuffer({ size: N_AGENTS * 8 * 4, usage: GPUBufferUsage.STORAGE });
 
@@ -611,7 +613,7 @@ fn fs_bird(in: BirdOut) -> @location(0) vec4<f32> {
             nPts: N_AGENTS, ptsIn: srcPos, sortedIdx: dValsA, ptsSorted: dPtsSorted, nodes: dNodes,
           }));
           temps.push(await wg.spatial.encodeLbvhBuild(enc, { nPts: N_AGENTS, sortedKeys: dKeysA, nodes: dNodes }));
-          temps.push(await wg.spatial.encodeLbvhRefitWaves(enc, { nPts: N_AGENTS, nodes: dNodes, waves: 28 }));
+          temps.push(await wg.spatial.encodeLbvhRefitWaves(enc, { nPts: N_AGENTS, nodes: dNodes, waves: 32, readyA: dReadyA, readyB: dReadyB }));
           temps.push(await wg.spatial.encodeLbvhKnn8(enc, {
             nPts: N_AGENTS, nQueries: N_AGENTS, kNn: 8, nodes: dNodes, queries: srcPos, knnIdx: dKnnIdx, knnD2: dKnnD2,
           }));

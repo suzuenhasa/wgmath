@@ -105,6 +105,8 @@ struct SimParams {
 @group(0) @binding(3) var<storage, read> sorted_idx: array<u32>;
 @group(0) @binding(4) var<storage, read_write> nodes: array<BvhNode>;
 @group(0) @binding(5) var<storage, read_write> com_mass: array<vec4<f32>>; // [2*N-1]: (cx, cy, cz, total_mass)
+@group(0) @binding(6) var<storage, read> ready_in: array<u32>;             // [N-1] previous-wave readiness snapshot
+@group(0) @binding(7) var<storage, read_write> ready_out: array<u32>;      // [N-1] next-wave readiness (zero data race!)
 
 // Initialize leaf center-of-mass & mass from sorted stars after Karras topology build
 @compute @workgroup_size(256)
@@ -121,15 +123,21 @@ fn bh_init_leaves(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 }
 
-// Deadlock-free wavefront bottom-up refit: merges BOTH AABB and Barnes-Hut (CoM, total_mass)!
+// Strictly race-free double-buffered wavefront bottom-up refit: merges BOTH AABB and Barnes-Hut (CoM, total_mass)!
 @compute @workgroup_size(256)
 fn bh_refit_wave(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
-  if (i >= sp.n_pts - 1u) { return; }
-  if (nodes[i].ready != 0u) { return; }
+  let leaf_start = sp.n_pts - 1u;
+  if (i >= leaf_start) { return; }
+  if (ready_in[i] != 0u) {
+    ready_out[i] = 1u;
+    return;
+  }
   let lc = nodes[i].left;
   let rc = nodes[i].right;
-  if (nodes[lc].ready != 0u && nodes[rc].ready != 0u) {
+  let l_ready = (lc >= leaf_start) || (ready_in[lc] != 0u);
+  let r_ready = (rc >= leaf_start) || (ready_in[rc] != 0u);
+  if (l_ready && r_ready) {
     nodes[i].bmin = min(nodes[lc].bmin, nodes[rc].bmin);
     nodes[i].bmax = max(nodes[lc].bmax, nodes[rc].bmax);
     let cmL = com_mass[lc];
@@ -138,6 +146,9 @@ fn bh_refit_wave(@builtin(global_invocation_id) gid: vec3<u32>) {
     let invM = 1.0 / max(mTot, 1e-6);
     com_mass[i] = vec4<f32>((cmL.xyz * cmL.w + cmR.xyz * cmR.w) * invM, mTot);
     nodes[i].ready = 1u;
+    ready_out[i] = 1u;
+  } else {
+    ready_out[i] = 0u;
   }
 }
 
@@ -726,13 +737,26 @@ fn fs_tonemap(in: BgOut) -> @location(0) vec4<f32> {
       const uSim = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const uView = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
+      const dReadyA = device.createBuffer({ size: (N_STARS - 1) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const dReadyB = device.createBuffer({ size: (N_STARS - 1) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+
       const bgBhInit = device.createBindGroup({
         layout: pipeBhInit.getBindGroupLayout(0),
         entries: [{ binding: 0, resource: { buffer: uSim } }, { binding: 1, resource: { buffer: dPosM } }, { binding: 3, resource: { buffer: dValsA } }, { binding: 5, resource: { buffer: dComMass } }],
       });
-      const bgBhRefit = device.createBindGroup({
+      const bgBhRefitAB = device.createBindGroup({
         layout: pipeBhRefit.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: uSim } }, { binding: 4, resource: { buffer: dNodes } }, { binding: 5, resource: { buffer: dComMass } }],
+        entries: [
+          { binding: 0, resource: { buffer: uSim } }, { binding: 4, resource: { buffer: dNodes } },
+          { binding: 5, resource: { buffer: dComMass } }, { binding: 6, resource: { buffer: dReadyA } }, { binding: 7, resource: { buffer: dReadyB } },
+        ],
+      });
+      const bgBhRefitBA = device.createBindGroup({
+        layout: pipeBhRefit.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uSim } }, { binding: 4, resource: { buffer: dNodes } },
+          { binding: 5, resource: { buffer: dComMass } }, { binding: 6, resource: { buffer: dReadyB } }, { binding: 7, resource: { buffer: dReadyA } },
+        ],
       });
       const bgBhInt = device.createBindGroup({
         layout: pipeBhInt.getBindGroupLayout(0),
@@ -861,10 +885,11 @@ fn fs_tonemap(in: BgOut) -> @location(0) vec4<f32> {
             }));
             temps.push(await wg.spatial.encodeLbvhBuild(enc, { nPts: N_STARS, sortedKeys: dKeysA, nodes: dNodes }));
 
-            // 2. Barnes-Hut Center-of-Mass + Total-Mass AABB Refit Waves
+            // 2. Race-Free Double-Buffered Barnes-Hut Center-of-Mass + AABB Refit Waves
+            enc.clearBuffer(dReadyA, 0, (N_STARS - 1) * 4);
             let p = enc.beginComputePass(); p.setPipeline(pipeBhInit); p.setBindGroup(0, bgBhInit); p.dispatchWorkgroups(wgN); p.end();
-            for (let w = 0; w < 32; w++) {
-              p = enc.beginComputePass(); p.setPipeline(pipeBhRefit); p.setBindGroup(0, bgBhRefit); p.dispatchWorkgroups(wgN); p.end();
+            for (let w = 0; w < 36; w++) {
+              p = enc.beginComputePass(); p.setPipeline(pipeBhRefit); p.setBindGroup(0, (w & 1) === 0 ? bgBhRefitAB : bgBhRefitBA); p.dispatchWorkgroups(wgN); p.end();
             }
           }
           // 3. Barnes-Hut O(N log N) Gravity + Leapfrog Integration!

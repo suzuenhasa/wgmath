@@ -1,7 +1,7 @@
 {
   "name": "@suzuenhasa/wgnum",
-  "version": "0.1.0",
-  "description": "Zero-dependency, cross-vendor WebGPU (WGSL) numerics toolkit: wgBLAS + auto-canary df64 double-float, wgSOLVER (cuSOLVER/LAPACK + SmartPCA syevdx + gesvdr), wgSPARSE (SELL-32, gtsv2, IC(0), PCG/BiCGSTAB), wgFFT (cuFFT 1D/R2C/2D/df64), and deadlock-free wgThrust primitives.",
+  "version": "0.2.0",
+  "description": "Zero-dependency, cross-vendor WebGPU (WGSL) 10-pillar CUDA-equivalent numerics toolkit: wgBLAS (+ auto-canary df64), wgSOLVER, wgSPARSE, wgFFT, wgThrust, wgRAND (cuRAND Philox/Sobol32), wgTENSOR (cuTENSOR), wgDNN (cuDNN + O(N) FlashAttention-2), wgGRAPH (cuGraph), and wgSPATIAL (race-free Karras LBVH & exact k-NN).",
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",
@@ -10,16 +10,19 @@
       "types": "./index.d.ts",
       "import": "./index.js"
     },
-    "./manifest": "./manifest.js"
+    "./manifest": "./manifest.js",
+    "./shaders/*": "./shaders/*"
   },
   "files": [
     "index.js",
     "index.d.ts",
     "manifest.js",
-    "../shaders"
+    "shaders/**/*.wgsl"
   ],
   "scripts": {
-    "test": "bun test ./sdk.test.js"
+    "test": "bun test ./sdk.test.js",
+    "prepack": "node ./scripts/sync_shaders.mjs copy",
+    "postpack": "node ./scripts/sync_shaders.mjs clean"
   },
   "keywords": [
     "wgnum",
@@ -29,6 +32,14 @@
     "cusparse",
     "cublas",
     "cufft",
+    "curand",
+    "cutensor",
+    "cudnn",
+    "cugraph",
+    "cuspatial",
+    "flash-attention",
+    "lbvh",
+    "knn",
     "lapack",
     "fft",
     "sparse-matrix",

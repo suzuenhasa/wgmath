@@ -183,6 +183,8 @@ describe("@suzuenhasa/wgnum SDK integrity & math helpers", () => {
     await wgHw.tensor.encodeBatchedSgemm(hw.device.createCommandEncoder(), { batch: 8, M: 64, N: 64, K: 64, A: {}, B: {}, C: {} });
     await wgHw.dnn.encodeFlashAttention(hw.device.createCommandEncoder(), { batchHeads: 8, seqQ: 256, Q: {}, K: {}, V: {}, O: {} });
     await wgHw.graph.encodeBfsStep(hw.device.createCommandEncoder(), { nVerts: 1024, level: 0, rowPtr: {}, colInd: {}, dist: {}, parent: {}, changed: {} });
+    const uRefit = await wgHw.spatial.encodeLbvhRefitWaves(hw.device.createCommandEncoder(), { nPts: 1024, nodes: {}, waves: 6 });
+    uRefit.destroy();
     await wgHw.spatial.encodeLbvhKnn8(hw.device.createCommandEncoder(), { nPts: 1024, nQueries: 1024, nodes: {}, queries: {}, knnIdx: {}, knnD2: {} });
   });
 

@@ -277,9 +277,17 @@ export async function requestOptimalDevice(options = {}) {
  * exact Veltkamp Dekker splitting on unfused-FMA backends like SwiftShader).
  */
 export function createWgNum(device, options = {}) {
-  const shaderBaseUrl = (options.shaderBaseUrl ?? "/shaders").replace(/\/$/, "");
+  const explicitBase = options.shaderBaseUrl ? options.shaderBaseUrl.replace(/\/$/, "") : null;
+  const pkgShaderBase = new URL("./shaders", import.meta.url).href.replace(/\/$/, "");
   const loadShaderText = options.loadShaderText ?? (async (relPath) => {
-    const r = await fetch(`${shaderBaseUrl}/${relPath}`, { cache: "no-store" });
+    if (explicitBase) {
+      const r = await fetch(`${explicitBase}/${relPath}`, { cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status} loading WGSL shader ${relPath}`);
+      return r.text();
+    }
+    // Try bundled package shaders first (npm install @suzuenhasa/wgnum), then fall back to /shaders (dev server)
+    let r = await fetch(`${pkgShaderBase}/${relPath}`, { cache: "no-store" });
+    if (!r.ok) r = await fetch(`/shaders/${relPath}`, { cache: "no-store" });
     if (!r.ok) throw new Error(`HTTP ${r.status} loading WGSL shader ${relPath}`);
     return r.text();
   });
@@ -1323,15 +1331,38 @@ export function createWgNum(device, options = {}) {
       async encodeLbvhRefitWaves(encoder, opts) {
         const pipe = await getPipeline("spatial", "lbvh_knn", "lbvh_refit_wave");
         const u = this._packSp(opts);
-        const bg = device.createBindGroup({
-          layout: pipe.getBindGroupLayout(0),
-          entries: [{ binding: 0, resource: { buffer: u } }, { binding: 5, resource: { buffer: opts.nodes } }],
+        const flagBytes = Math.max(16, (opts.nPts - 1) * 4);
+        const tmpA = opts.readyA ? null : device.createBuffer({ size: flagBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+        const tmpB = opts.readyB ? null : device.createBuffer({ size: flagBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+        const rA = opts.readyA ?? tmpA;
+        const rB = opts.readyB ?? tmpB;
+        if (typeof encoder.clearBuffer === "function") {
+          encoder.clearBuffer(rA, 0, flagBytes);
+        }
+        const layout = pipe.getBindGroupLayout(0);
+        const bgAB = device.createBindGroup({
+          layout,
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 5, resource: { buffer: opts.nodes } },
+            { binding: 9, resource: { buffer: rA } }, { binding: 10, resource: { buffer: rB } },
+          ],
+        });
+        const bgBA = device.createBindGroup({
+          layout,
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 5, resource: { buffer: opts.nodes } },
+            { binding: 9, resource: { buffer: rB } }, { binding: 10, resource: { buffer: rA } },
+          ],
         });
         const waves = opts.waves ?? 28;
         const wg = Math.ceil((opts.nPts - 1) / 256);
         for (let w = 0; w < waves; w++) {
           const pass = encoder.beginComputePass();
-          pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wg); pass.end();
+          pass.setPipeline(pipe); pass.setBindGroup(0, (w & 1) === 0 ? bgAB : bgBA); pass.dispatchWorkgroups(wg); pass.end();
+        }
+        if (tmpA || tmpB) {
+          const origDestroy = u.destroy.bind(u);
+          u.destroy = () => { origDestroy(); tmpA?.destroy(); tmpB?.destroy(); };
         }
         return u;
       },

@@ -45,6 +45,8 @@ struct BvhNode {
 @group(0) @binding(6) var<storage, read> queries: array<vec4<f32>>;
 @group(0) @binding(7) var<storage, read_write> knn_idx: array<u32>;     // [n_queries * k_nn] (or radius counts)
 @group(0) @binding(8) var<storage, read_write> knn_d2: array<f32>;      // [n_queries * k_nn]
+@group(0) @binding(9) var<storage, read> ready_in: array<u32>;          // [n_pts - 1] double-buffered refit wave snapshot
+@group(0) @binding(10) var<storage, read_write> ready_out: array<u32>;  // [n_pts - 1] next-wave refit flags (zero data race!)
 
 fn expand_bits_10(v_in: u32) -> u32 {
   var v = v_in & 0x3FFu;
@@ -149,18 +151,30 @@ fn lbvh_build_karras(@builtin(global_invocation_id) gid: vec3<u32>) {
   nodes[right_idx].parent = i_u;
 }
 
-// 4. Cache-Coherent Wavefront Bottom-Up AABB Refit (zero spin-waits, safe on Metal/DX12/Vulkan!)
+// 4. Strictly Race-Free Double-Buffered Wavefront Bottom-Up AABB Refit
+//    Reads readiness ONLY from immutable `ready_in` (previous completed wave) and writes `ready_out`,
+//    so NO invocation can ever read a node's bmin/bmax while another invocation writes it in the same dispatch!
+//    100% portable across weak memory models (NVIDIA, AMD RDNA, Intel Arc, Apple Silicon Metal).
 @compute @workgroup_size(256)
 fn lbvh_refit_wave(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
-  if (i >= sp.n_pts - 1u) { return; }
-  if (nodes[i].ready != 0u) { return; }
+  let leaf_start = sp.n_pts - 1u;
+  if (i >= leaf_start) { return; }
+  if (ready_in[i] != 0u) {
+    ready_out[i] = 1u;
+    return;
+  }
   let lc = nodes[i].left;
   let rc = nodes[i].right;
-  if (nodes[lc].ready != 0u && nodes[rc].ready != 0u) {
+  let l_ready = (lc >= leaf_start) || (ready_in[lc] != 0u);
+  let r_ready = (rc >= leaf_start) || (ready_in[rc] != 0u);
+  if (l_ready && r_ready) {
     nodes[i].bmin = min(nodes[lc].bmin, nodes[rc].bmin);
     nodes[i].bmax = max(nodes[lc].bmax, nodes[rc].bmax);
     nodes[i].ready = 1u;
+    ready_out[i] = 1u;
+  } else {
+    ready_out[i] = 0u;
   }
 }
 

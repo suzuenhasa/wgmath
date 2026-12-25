@@ -290,7 +290,7 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       nPts: number; sortedKeys: GPUBuffer; nodes: GPUBuffer;
     }): Promise<GPUBuffer>;
     encodeLbvhRefitWaves(encoder: GPUCommandEncoder, args: {
-      nPts: number; nodes: GPUBuffer; waves?: number;
+      nPts: number; nodes: GPUBuffer; waves?: number; readyA?: GPUBuffer; readyB?: GPUBuffer;
     }): Promise<GPUBuffer>;
     encodeLbvhKnn8(encoder: GPUCommandEncoder, args: {
       nPts: number; nQueries?: number; kNn?: number; nodes: GPUBuffer; queries: GPUBuffer;
