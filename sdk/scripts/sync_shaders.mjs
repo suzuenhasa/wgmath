@@ -9,6 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const sdkDir = resolve(here, "..");
 const srcShaders = resolve(sdkDir, "../shaders");
 const dstShaders = resolve(sdkDir, "shaders");
+const rustShaders = resolve(sdkDir, "../rust/shaders");
 
 const cmd = process.argv[2] || "copy";
 
@@ -32,10 +33,20 @@ if (cmd === "copy") {
     filter: (s) => !s.includes(".DS_Store"),
   });
   console.log(`[wgnum prepack] Bundled ${countWgsl(dstShaders)} WGSL shaders into sdk/shaders/`);
+} else if (cmd === "sync-rust") {
+  if (!existsSync(srcShaders)) {
+    throw new Error(`Missing monorepo shaders directory: ${srcShaders}`);
+  }
+  rmSync(rustShaders, { recursive: true, force: true });
+  cpSync(srcShaders, rustShaders, {
+    recursive: true,
+    filter: (s) => !s.includes(".DS_Store"),
+  });
+  console.log(`[wgnum sync-rust] Synced ${countWgsl(rustShaders)} WGSL shaders into rust/shaders/`);
 } else if (cmd === "clean") {
   rmSync(dstShaders, { recursive: true, force: true });
   console.log("[wgnum postpack] Cleaned temporary sdk/shaders/ staging copy");
 } else {
-  console.error(`Unknown command: ${cmd} (expected 'copy' or 'clean')`);
+  console.error(`Unknown command: ${cmd} (expected 'copy', 'sync-rust', or 'clean')`);
   process.exit(1);
 }

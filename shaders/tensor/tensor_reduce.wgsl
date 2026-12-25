@@ -111,9 +111,16 @@ fn reduce_contig(
 
   if (tid == 0u) {
     let res = finish_op(sm_df[0], sm_f[0]);
-    let prev = select(0.0, rp.beta_f32 * dst[row], rp.beta_f32 != 0.0);
-    dst[row] = rp.alpha_f32 * (res.x + res.y) + prev;
-    dst_df64[row] = df_mul_f32_dekker(res, rp.alpha_f32);
+    let scaled = df_mul_f32_dekker(res, rp.alpha_f32);
+    var out_df = scaled;
+    if (rp.beta_f32 != 0.0) {
+      let old_raw = dst_df64[row];
+      let has_df = (old_raw.x != 0.0) || (old_raw.y != 0.0);
+      let old_df = select(vec2<f32>(dst[row], 0.0), old_raw, has_df);
+      out_df = df_add(scaled, df_mul_f32_dekker(old_df, rp.beta_f32));
+    }
+    dst[row] = out_df.x + out_df.y;
+    dst_df64[row] = out_df;
   }
 }
 
@@ -191,8 +198,15 @@ fn reduce_strided_nd(
 
   if (tid == 0u) {
     let res = finish_op(sm_df[0], sm_f[0]);
-    let prev = select(0.0, rp.beta_f32 * dst[out_idx], rp.beta_f32 != 0.0);
-    dst[out_idx] = rp.alpha_f32 * (res.x + res.y) + prev;
-    dst_df64[out_idx] = df_mul_f32_dekker(res, rp.alpha_f32);
+    let scaled = df_mul_f32_dekker(res, rp.alpha_f32);
+    var out_df = scaled;
+    if (rp.beta_f32 != 0.0) {
+      let old_raw = dst_df64[out_idx];
+      let has_df = (old_raw.x != 0.0) || (old_raw.y != 0.0);
+      let old_df = select(vec2<f32>(dst[out_idx], 0.0), old_raw, has_df);
+      out_df = df_add(scaled, df_mul_f32_dekker(old_df, rp.beta_f32));
+    }
+    dst[out_idx] = out_df.x + out_df.y;
+    dst_df64[out_idx] = out_df;
   }
 }

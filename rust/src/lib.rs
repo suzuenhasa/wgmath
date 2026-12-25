@@ -1,6 +1,6 @@
 //! `wgnum` — Zero-Dependency, Cross-Vendor Pure-WGSL GPU Numerics Library
 //!
-//! Embeds the exact same 67 `.wgsl` compute & render kernels verified across
+//! Embeds the exact same 68 `.wgsl` compute & render kernels verified across
 //! Dawn/DX12, Vulkan, and Apple Silicon Metal across all 10 CUDA-equivalent pillars
 //! (`wgBLAS`, `df64`, `wgSOLVER`, `wgSPARSE`, `wgFFT`, `wgThrust`, `wgRAND`,
 //! `wgTENSOR`, `wgDNN`, `wgGRAPH`, `wgSPATIAL`) plus pure-Rust host helpers for
@@ -9,11 +9,11 @@
 
 /// Core precision (`df64`) & deadlock-free parallel primitive WGSL sources.
 pub mod core {
-    pub const DF64_LIB: &str = include_str!("../../shaders/core/df64.wgsl");
-    pub const DF64_CANARY_BODY: &str = include_str!("../../shaders/core/df64_canary.wgsl");
-    pub const STREAM_COPY: &str = include_str!("../../shaders/core/stream_copy.wgsl");
-    pub const EXCLUSIVE_SCAN_U32: &str = include_str!("../../shaders/core/exclusive_scan_u32.wgsl");
-    pub const RADIX_SORT_U32: &str = include_str!("../../shaders/core/radix_sort_u32.wgsl");
+    pub const DF64_LIB: &str = include_str!("../shaders/core/df64.wgsl");
+    pub const DF64_CANARY_BODY: &str = include_str!("../shaders/core/df64_canary.wgsl");
+    pub const STREAM_COPY: &str = include_str!("../shaders/core/stream_copy.wgsl");
+    pub const EXCLUSIVE_SCAN_U32: &str = include_str!("../shaders/core/exclusive_scan_u32.wgsl");
+    pub const RADIX_SORT_U32: &str = include_str!("../shaders/core/radix_sort_u32.wgsl");
 
     /// Compose `df64.wgsl` library with any downstream `df64` shader body.
     pub fn compose_df64(body: &str) -> String {
@@ -23,105 +23,105 @@ pub mod core {
 
 /// Shared `wgBLAS-core` Level-1 & Level-3 WGSL sources (`SGEMM`, `DF64-GEMM`, `SSYRK`, `STRSM`).
 pub mod blas {
-    pub const LEVEL1_VEC: &str = include_str!("../../shaders/blas/level1_vec.wgsl");
-    pub const SGEMM_V0_NAIVE: &str = include_str!("../../shaders/blas/sgemm_v0_naive.wgsl");
-    pub const SGEMM_V2_TILED: &str = include_str!("../../shaders/blas/sgemm_v2_tiled.wgsl");
-    pub const SGEMM_NT_TILED: &str = include_str!("../../shaders/blas/sgemm_nt_tiled.wgsl");
-    pub const DF64_GEMM: &str = include_str!("../../shaders/blas/df64_gemm.wgsl");
-    pub const SSYRK_LOWER: &str = include_str!("../../shaders/blas/ssyrk_lower.wgsl");
-    pub const STRSM_RLT_DIAG: &str = include_str!("../../shaders/blas/strsm_rlt_diag.wgsl");
+    pub const LEVEL1_VEC: &str = include_str!("../shaders/blas/level1_vec.wgsl");
+    pub const SGEMM_V0_NAIVE: &str = include_str!("../shaders/blas/sgemm_v0_naive.wgsl");
+    pub const SGEMM_V2_TILED: &str = include_str!("../shaders/blas/sgemm_v2_tiled.wgsl");
+    pub const SGEMM_NT_TILED: &str = include_str!("../shaders/blas/sgemm_nt_tiled.wgsl");
+    pub const DF64_GEMM: &str = include_str!("../shaders/blas/df64_gemm.wgsl");
+    pub const SSYRK_LOWER: &str = include_str!("../shaders/blas/ssyrk_lower.wgsl");
+    pub const STRSM_RLT_DIAG: &str = include_str!("../shaders/blas/strsm_rlt_diag.wgsl");
 }
 
 /// `wgSOLVER` (`cuSOLVER` / LAPACK) dense & batched WGSL sources.
 pub mod solver {
-    pub const POLAR3X3_BATCHED: &str = include_str!("../../shaders/solver/polar3x3_batched.wgsl");
-    pub const POTRF_BATCHED_16: &str = include_str!("../../shaders/solver/potrf_batched_16.wgsl");
-    pub const SYEVJ_BATCHED_16: &str = include_str!("../../shaders/solver/syevj_batched_16.wgsl");
-    pub const GESVDJ_BATCHED_16: &str = include_str!("../../shaders/solver/gesvdj_batched_16.wgsl");
-    pub const POTRF_DIAG_64: &str = include_str!("../../shaders/solver/potrf_diag_64.wgsl");
-    pub const GETRF_PANEL_64: &str = include_str!("../../shaders/solver/getrf_panel_64.wgsl");
-    pub const LASWP_ROWS: &str = include_str!("../../shaders/solver/laswp_rows.wgsl");
-    pub const STRSM_LLN_UNIT_64: &str = include_str!("../../shaders/solver/strsm_lln_unit_64.wgsl");
-    pub const GEQRF_PANEL_32: &str = include_str!("../../shaders/solver/geqrf_panel_32.wgsl");
-    pub const QR_APPLY_TW: &str = include_str!("../../shaders/solver/qr_apply_tw.wgsl");
-    pub const SUBSPACE_OPS_32: &str = include_str!("../../shaders/solver/subspace_ops_32.wgsl");
-    pub const TS_ORTH_QR_32: &str = include_str!("../../shaders/solver/ts_orth_qr_32.wgsl");
-    pub const SYEVJ_32: &str = include_str!("../../shaders/solver/syevj_32.wgsl");
-    pub const GESVDJ_32: &str = include_str!("../../shaders/solver/gesvdj_32.wgsl");
+    pub const POLAR3X3_BATCHED: &str = include_str!("../shaders/solver/polar3x3_batched.wgsl");
+    pub const POTRF_BATCHED_16: &str = include_str!("../shaders/solver/potrf_batched_16.wgsl");
+    pub const SYEVJ_BATCHED_16: &str = include_str!("../shaders/solver/syevj_batched_16.wgsl");
+    pub const GESVDJ_BATCHED_16: &str = include_str!("../shaders/solver/gesvdj_batched_16.wgsl");
+    pub const POTRF_DIAG_64: &str = include_str!("../shaders/solver/potrf_diag_64.wgsl");
+    pub const GETRF_PANEL_64: &str = include_str!("../shaders/solver/getrf_panel_64.wgsl");
+    pub const LASWP_ROWS: &str = include_str!("../shaders/solver/laswp_rows.wgsl");
+    pub const STRSM_LLN_UNIT_64: &str = include_str!("../shaders/solver/strsm_lln_unit_64.wgsl");
+    pub const GEQRF_PANEL_32: &str = include_str!("../shaders/solver/geqrf_panel_32.wgsl");
+    pub const QR_APPLY_TW: &str = include_str!("../shaders/solver/qr_apply_tw.wgsl");
+    pub const SUBSPACE_OPS_32: &str = include_str!("../shaders/solver/subspace_ops_32.wgsl");
+    pub const TS_ORTH_QR_32: &str = include_str!("../shaders/solver/ts_orth_qr_32.wgsl");
+    pub const SYEVJ_32: &str = include_str!("../shaders/solver/syevj_32.wgsl");
+    pub const GESVDJ_32: &str = include_str!("../shaders/solver/gesvdj_32.wgsl");
 }
 
 /// `wgSPARSE` (`cuSPARSE` + iterative solvers + deadlock-free level-sets) WGSL sources.
 pub mod sparse {
-    pub const SPMV_CSR: &str = include_str!("../../shaders/sparse/spmv_csr.wgsl");
-    pub const SPMV_SELL: &str = include_str!("../../shaders/sparse/spmv_sell.wgsl");
-    pub const SPMM_CSR: &str = include_str!("../../shaders/sparse/spmm_csr.wgsl");
-    pub const GTSV_BATCHED_64: &str = include_str!("../../shaders/sparse/gtsv_batched_64.wgsl");
-    pub const PCG_OPS: &str = include_str!("../../shaders/sparse/pcg_ops.wgsl");
-    pub const BICGSTAB_OPS: &str = include_str!("../../shaders/sparse/bicgstab_ops.wgsl");
-    pub const SPSV_LEVELSET: &str = include_str!("../../shaders/sparse/spsv_levelset.wgsl");
-    pub const IC0_LEVELSET: &str = include_str!("../../shaders/sparse/ic0_levelset.wgsl");
-    pub const CSRCOLOR_JP: &str = include_str!("../../shaders/sparse/csrcolor_jp.wgsl");
-    pub const SPMV_BSR3X3: &str = include_str!("../../shaders/sparse/spmv_bsr3x3.wgsl");
-    pub const SDDMM_CSR: &str = include_str!("../../shaders/sparse/sddmm_csr.wgsl");
+    pub const SPMV_CSR: &str = include_str!("../shaders/sparse/spmv_csr.wgsl");
+    pub const SPMV_SELL: &str = include_str!("../shaders/sparse/spmv_sell.wgsl");
+    pub const SPMM_CSR: &str = include_str!("../shaders/sparse/spmm_csr.wgsl");
+    pub const GTSV_BATCHED_64: &str = include_str!("../shaders/sparse/gtsv_batched_64.wgsl");
+    pub const PCG_OPS: &str = include_str!("../shaders/sparse/pcg_ops.wgsl");
+    pub const BICGSTAB_OPS: &str = include_str!("../shaders/sparse/bicgstab_ops.wgsl");
+    pub const SPSV_LEVELSET: &str = include_str!("../shaders/sparse/spsv_levelset.wgsl");
+    pub const IC0_LEVELSET: &str = include_str!("../shaders/sparse/ic0_levelset.wgsl");
+    pub const CSRCOLOR_JP: &str = include_str!("../shaders/sparse/csrcolor_jp.wgsl");
+    pub const SPMV_BSR3X3: &str = include_str!("../shaders/sparse/spmv_bsr3x3.wgsl");
+    pub const SDDMM_CSR: &str = include_str!("../shaders/sparse/sddmm_csr.wgsl");
 }
 
 /// `wgFFT` (`cuFFT` / `vkFFT` pillar: 1D C2C, R2C/C2R, 2D Transpose/Four-Step, 14-digit `df64` FFT).
 pub mod fft {
-    pub const FFT_1D_C2C: &str = include_str!("../../shaders/fft/fft_1d_c2c.wgsl");
-    pub const FFT_1D_R2C_C2R: &str = include_str!("../../shaders/fft/fft_1d_r2c_c2r.wgsl");
-    pub const FFT_2D_C2C: &str = include_str!("../../shaders/fft/fft_2d_c2c.wgsl");
-    pub const FFT_1D_DF64_BODY: &str = include_str!("../../shaders/fft/fft_1d_df64.wgsl");
+    pub const FFT_1D_C2C: &str = include_str!("../shaders/fft/fft_1d_c2c.wgsl");
+    pub const FFT_1D_R2C_C2R: &str = include_str!("../shaders/fft/fft_1d_r2c_c2r.wgsl");
+    pub const FFT_2D_C2C: &str = include_str!("../shaders/fft/fft_2d_c2c.wgsl");
+    pub const FFT_1D_DF64_BODY: &str = include_str!("../shaders/fft/fft_1d_df64.wgsl");
 }
 
 /// `wgRAND` (`cuRAND` pillar: bit-exact Philox4x32-10, Uniform/df64/Normal/LogNormal/Poisson/Gamma, Sobol32 QMC).
 pub mod rand {
-    pub const PHILOX4X32: &str = include_str!("../../shaders/rand/philox4x32.wgsl");
-    pub const SOBOL32_QMC: &str = include_str!("../../shaders/rand/sobol32_qmc.wgsl");
+    pub const PHILOX4X32: &str = include_str!("../shaders/rand/philox4x32.wgsl");
+    pub const SOBOL32_QMC: &str = include_str!("../shaders/rand/sobol32_qmc.wgsl");
 }
 
 /// `wgTENSOR` (`cuTENSOR` 2.0 pillar: N-D Permute, SMEM 2D Permute, Broadcast Elementwise, df64 Reduce, Batched SGEMM).
 pub mod tensor {
-    pub const TENSOR_PERMUTE: &str = include_str!("../../shaders/tensor/tensor_permute.wgsl");
-    pub const TENSOR_PERMUTE_2D: &str = include_str!("../../shaders/tensor/tensor_permute_2d.wgsl");
-    pub const TENSOR_ELEMENTWISE: &str = include_str!("../../shaders/tensor/tensor_elementwise.wgsl");
-    pub const TENSOR_REDUCE_BODY: &str = include_str!("../../shaders/tensor/tensor_reduce.wgsl");
-    pub const BATCHED_SGEMM: &str = include_str!("../../shaders/tensor/batched_sgemm.wgsl");
+    pub const TENSOR_PERMUTE: &str = include_str!("../shaders/tensor/tensor_permute.wgsl");
+    pub const TENSOR_PERMUTE_2D: &str = include_str!("../shaders/tensor/tensor_permute_2d.wgsl");
+    pub const TENSOR_ELEMENTWISE: &str = include_str!("../shaders/tensor/tensor_elementwise.wgsl");
+    pub const TENSOR_REDUCE_BODY: &str = include_str!("../shaders/tensor/tensor_reduce.wgsl");
+    pub const BATCHED_SGEMM: &str = include_str!("../shaders/tensor/batched_sgemm.wgsl");
 }
 
 /// `wgDNN` (`cuDNN` 9 pillar: Conv2D Im2Col/Col2Im/BiasAct, Depthwise3x3, Softmax, LayerNorm/RMSNorm, BatchNorm2D, Pool2D, Activations, FlashAttention-2).
 pub mod dnn {
-    pub const CONV2D_IM2COL: &str = include_str!("../../shaders/dnn/conv2d_im2col.wgsl");
-    pub const NORM_SOFTMAX: &str = include_str!("../../shaders/dnn/norm_softmax.wgsl");
-    pub const SOFTMAX_V4: &str = include_str!("../../shaders/dnn/softmax_v4.wgsl");
-    pub const POOL2D: &str = include_str!("../../shaders/dnn/pool2d.wgsl");
-    pub const ACTIVATION: &str = include_str!("../../shaders/dnn/activation.wgsl");
-    pub const FLASH_ATTENTION: &str = include_str!("../../shaders/dnn/flash_attention.wgsl");
+    pub const CONV2D_IM2COL: &str = include_str!("../shaders/dnn/conv2d_im2col.wgsl");
+    pub const NORM_SOFTMAX: &str = include_str!("../shaders/dnn/norm_softmax.wgsl");
+    pub const SOFTMAX_V4: &str = include_str!("../shaders/dnn/softmax_v4.wgsl");
+    pub const POOL2D: &str = include_str!("../shaders/dnn/pool2d.wgsl");
+    pub const ACTIVATION: &str = include_str!("../shaders/dnn/activation.wgsl");
+    pub const FLASH_ATTENTION: &str = include_str!("../shaders/dnn/flash_attention.wgsl");
 }
 
 /// `wgGRAPH` (`cuGraph` pillar: Frontier BFS, Weighted SSSP, PageRank, Shiloach-Vishkin CC, Exact Triangles & Jaccard).
 pub mod graph {
-    pub const GRAPH_TRAVERSE: &str = include_str!("../../shaders/graph/graph_traverse.wgsl");
+    pub const GRAPH_TRAVERSE: &str = include_str!("../shaders/graph/graph_traverse.wgsl");
 }
 
 /// `wgSPATIAL` (`cuSpatial` / LBVH pillar: Morton 3D, Karras LBVH, Wavefront Refit, Exact k-NN, Radius Search, PIP, Haversine).
 pub mod spatial {
-    pub const LBVH_KNN: &str = include_str!("../../shaders/spatial/lbvh_knn.wgsl");
-    pub const GEO_OPS: &str = include_str!("../../shaders/spatial/geo_ops.wgsl");
+    pub const LBVH_KNN: &str = include_str!("../shaders/spatial/lbvh_knn.wgsl");
+    pub const GEO_OPS: &str = include_str!("../shaders/spatial/geo_ops.wgsl");
 }
 
 /// Interactive showcase demo WGSL sources (orbital fit, soft-body, fluid, hair/fur, SVD denoiser, 2D FFT lab).
 pub mod demos {
-    pub const ORBITAL_FIT_BODY: &str = include_str!("../../shaders/demos/orbital_fit_showcase.wgsl");
-    pub const SOFTBODY_SIM: &str = include_str!("../../shaders/demos/softbody_corotational.wgsl");
-    pub const SOFTBODY_RENDER: &str = include_str!("../../shaders/demos/softbody_render.wgsl");
-    pub const FLUID_SIM: &str = include_str!("../../shaders/demos/fluid_sparse.wgsl");
-    pub const FLUID_RENDER: &str = include_str!("../../shaders/demos/fluid_render.wgsl");
-    pub const HAIR_GTSV2: &str = include_str!("../../shaders/demos/hair_gtsv2.wgsl");
-    pub const HAIR_RENDER: &str = include_str!("../../shaders/demos/hair_render.wgsl");
-    pub const SVD_VIDEO_DENOISER: &str = include_str!("../../shaders/demos/svd_video_denoiser.wgsl");
-    pub const SVD_VIDEO_RENDER: &str = include_str!("../../shaders/demos/svd_video_render.wgsl");
-    pub const FFT_SPECTRAL_LAB: &str = include_str!("../../shaders/demos/fft_spectral_lab.wgsl");
-    pub const FFT_SPECTRAL_RENDER: &str = include_str!("../../shaders/demos/fft_spectral_render.wgsl");
+    pub const ORBITAL_FIT_BODY: &str = include_str!("../shaders/demos/orbital_fit_showcase.wgsl");
+    pub const SOFTBODY_SIM: &str = include_str!("../shaders/demos/softbody_corotational.wgsl");
+    pub const SOFTBODY_RENDER: &str = include_str!("../shaders/demos/softbody_render.wgsl");
+    pub const FLUID_SIM: &str = include_str!("../shaders/demos/fluid_sparse.wgsl");
+    pub const FLUID_RENDER: &str = include_str!("../shaders/demos/fluid_render.wgsl");
+    pub const HAIR_GTSV2: &str = include_str!("../shaders/demos/hair_gtsv2.wgsl");
+    pub const HAIR_RENDER: &str = include_str!("../shaders/demos/hair_render.wgsl");
+    pub const SVD_VIDEO_DENOISER: &str = include_str!("../shaders/demos/svd_video_denoiser.wgsl");
+    pub const SVD_VIDEO_RENDER: &str = include_str!("../shaders/demos/svd_video_render.wgsl");
+    pub const FFT_SPECTRAL_LAB: &str = include_str!("../shaders/demos/fft_spectral_lab.wgsl");
+    pub const FFT_SPECTRAL_RENDER: &str = include_str!("../shaders/demos/fft_spectral_render.wgsl");
 }
 
 /// Split an IEEE-754 `f64` scalar into a `(hi, lo)` double-float (`df64`) pair (~48-bit mantissa).
@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn all_67_wgsl_shader_files_parse_and_validate_with_naga() {
+    fn all_68_wgsl_shader_files_parse_and_validate_with_naga() {
         let df64_canary = core::compose_df64(core::DF64_CANARY_BODY);
         let orbital_fit = core::compose_df64(demos::ORBITAL_FIT_BODY);
         let fft_1d_df64 = core::compose_df64(fft::FFT_1D_DF64_BODY);

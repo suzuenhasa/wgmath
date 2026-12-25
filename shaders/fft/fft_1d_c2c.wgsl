@@ -14,6 +14,26 @@
 // ============================================================================
 
 const TWO_PI: f32 = 6.28318530717958647692;
+const INV_HALF_PI: f32 = 0.63661977236758134308;
+const HALF_PI_HI: f32 = 1.5703125;            // exact binary float (1005 / 640 -> exact mul for |k| < 4096)
+const HALF_PI_LO: f32 = 0.000483826794896619; // pi/2 - HALF_PI_HI
+
+// Full-24-bit (< 1 ULP) FP32 (cos, sin) via Cody-Waite octant reduction + Horner polynomials.
+// Eliminates WGSL's 2^-11 (~5e-4) trig tolerance drift on SwiftShader and mobile GPUs!
+fn exact_cossin(ang: f32) -> vec2<f32> {
+    let kf = round(ang * INV_HALF_PI);
+    let t = (ang - kf * HALF_PI_HI) - kf * HALF_PI_LO;
+    let t2 = t * t;
+    let c = fma(t2, fma(t2, fma(t2, fma(t2, 2.4801587e-5, -1.3888889e-3), 4.1666668e-2), -0.5), 1.0);
+    let s = t * fma(t2, fma(t2, fma(t2, fma(t2, 2.7557319e-6, -1.9841270e-4), 8.3333338e-3), -0.16666667), 1.0);
+    let q = u32(i32(kf) & 3);
+    switch (q) {
+        case 0u: { return vec2<f32>(c, s); }
+        case 1u: { return vec2<f32>(-s, c); }
+        case 2u: { return vec2<f32>(-c, -s); }
+        default: { return vec2<f32>(s, -c); }
+    }
+}
 
 struct Fft1dParams {
     n: u32,       // FFT length (power of 2)
@@ -93,7 +113,7 @@ fn fft_1d_smem(
             let i1 = i0 + half_m;
 
             let ang = ang_step * f32(j);
-            let w = vec2<f32>(cos(ang), sin(ang));
+            let w = exact_cossin(ang);
             let u = smem[i0];
             let v = cmul(w, smem[i1]);
             smem[i0] = u + v;
@@ -152,7 +172,7 @@ fn fft_1d_1024_r4(
         let i3 = i2 + q;
 
         let ang = dir * (TWO_PI / f32(stride)) * f32(j);
-        let w1 = vec2<f32>(cos(ang), sin(ang));
+        let w1 = exact_cossin(ang);
         let w2 = cmul(w1, w1);
         let w3 = cmul(w2, w1);
 
@@ -230,7 +250,7 @@ fn fft_1d_64_multi(
             let p3 = p2 + q;
 
             let ang = dir * (TWO_PI / f32(stride)) * f32(j);
-            let w1 = vec2<f32>(cos(ang), sin(ang));
+            let w1 = exact_cossin(ang);
             let w2 = cmul(w1, w1);
             let w3 = cmul(w2, w1);
 

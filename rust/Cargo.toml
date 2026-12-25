@@ -1,13 +1,14 @@
 [package]
 name = "wgnum"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["@suzuenhasa"]
 repository = "https://github.com/suzuenhasa/wgnum"
-description = "Cross-vendor pure-WGSL GPU numerics library (wgBLAS, wgSOLVER, wgSPARSE, wgFFT, wgThrust, and compiler-safe df64) shared verbatim between WebGPU browsers and native Rust wgpu."
+description = "Cross-vendor pure-WGSL GPU numerics library (wgBLAS, wgSOLVER, wgSPARSE, wgFFT, wgThrust, wgRAND, wgTENSOR, wgDNN, wgGRAPH, wgSPATIAL, and compiler-safe df64) shared verbatim between WebGPU browsers and native Rust wgpu."
 keywords = ["webgpu", "wgsl", "wgpu", "linalg", "fft"]
 categories = ["science", "mathematics"]
+include = ["Cargo.toml", "Cargo.lock", "src/**/*.rs", "shaders/**/*.wgsl"]
 
 [dependencies]
 

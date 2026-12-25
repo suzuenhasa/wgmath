@@ -45,12 +45,16 @@ fn bfs_level_step(@builtin(global_invocation_id) gid: vec3<u32>) {
   var did_update = false;
   for (var e = start; e < end; e = e + 1u) {
     let v = col_ind[e];
-    if (atomicLoad(&state_a[v]) == INF_U32) {
+    loop {
+      let cur = atomicLoad(&state_a[v]);
+      if (cur != INF_U32) { break; }
       let res = atomicCompareExchangeWeak(&state_a[v], INF_U32, next_lvl);
       if (res.exchanged) {
         state_b[v] = u; // predecessor
         did_update = true;
+        break;
       }
+      if (res.old_value != INF_U32) { break; }
     }
   }
   if (did_update) {

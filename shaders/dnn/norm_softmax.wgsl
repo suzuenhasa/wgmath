@@ -3,10 +3,11 @@
 // NVIDIA cuDNN `cudnnSoftmaxForward/Backward`, `Normalization`, `BatchNorm2D`
 //
 // Entry points:
-//   - softmax_rows      (mode=0: Softmax, mode=1: LogSoftmax)
-//   - softmax_backward  (dX = Y * (dY - sum(Y * dY)))
-//   - layernorm_rows    (mode=0: LayerNorm, mode=1: LLaMA RMSNorm!)
-//   - batchnorm2d_infer (NCHW spatial per-channel inference)
+//   - softmax_rows           (mode=0: Softmax, mode=1: LogSoftmax)
+//   - softmax_backward       (dX = Y * (dY - sum(Y * dY)))
+//   - layernorm_rows         (mode=0: 2-pass centered LayerNorm, mode=1: LLaMA RMSNorm!)
+//   - batchnorm2d_infer      (NCHW spatial inference, packed [mean,var,gamma,beta])
+//   - batchnorm2d_infer_split (NCHW spatial inference, separate mean/var/gamma/beta buffers)
 // ============================================================================
 
 struct NormParams {
@@ -25,6 +26,8 @@ struct NormParams {
 @group(0) @binding(2) var<storage, read> aux0: array<f32>; // gamma / Y (softmax_bwd) / bn_params [4*C]
 @group(0) @binding(3) var<storage, read> aux1: array<f32>; // beta  / dY (softmax_bwd)
 @group(0) @binding(4) var<storage, read_write> y_out: array<f32>;
+@group(0) @binding(5) var<storage, read> aux2: array<f32>; // mean (batchnorm2d_infer_split)
+@group(0) @binding(6) var<storage, read> aux3: array<f32>; // variance or invVar (batchnorm2d_infer_split)
 
 var<workgroup> sm_a: array<f32, 256>;
 var<workgroup> sm_b: array<f32, 256>;
@@ -168,7 +171,7 @@ fn softmax_backward(
   }
 }
 
-// 3. LayerNorm (mode=0) & LLaMA RMSNorm (mode=1) (1 workgroup per token/row!)
+// 3. LayerNorm (mode=0, 2-pass centered variance!) & LLaMA RMSNorm (mode=1)
 @compute @workgroup_size(256)
 fn layernorm_rows(
   @builtin(workgroup_id) wgid: vec3<u32>,
@@ -179,34 +182,63 @@ fn layernorm_rows(
   let tid = lid.x;
   let base = row * np.cols;
   let inv_cols = 1.0 / f32(max(np.cols, 1u));
-
-  // Single-pass sum & sumSq (shifted mean-variance or direct RMS)
-  var s1 = 0.0;
-  var s2 = 0.0;
-  for (var c = tid; c < np.cols; c = c + 256u) {
-    let v = x_in[base + c];
-    s1 = s1 + v;
-    s2 = fma(v, v, s2);
-  }
-  sm_a[tid] = s1;
-  sm_b[tid] = s2;
-  workgroupBarrier();
-
-  var stride = 128u;
-  loop {
-    if (stride == 0u) { break; }
-    if (tid < stride) {
-      sm_a[tid] = sm_a[tid] + sm_a[tid + stride];
-      sm_b[tid] = sm_b[tid] + sm_b[tid + stride];
-    }
-    workgroupBarrier();
-    stride = stride >> 1u;
-  }
-
   let is_rms = (np.mode == 1u);
-  let mean = select(sm_a[0] * inv_cols, 0.0, is_rms);
-  let ex2 = sm_b[0] * inv_cols;
-  let vari = max(ex2 - mean * mean, 0.0);
+
+  var mean = 0.0;
+  var vari = 0.0;
+
+  if (is_rms) {
+    // RMSNorm: direct single-pass mean square (zero mean subtraction)
+    var s2 = 0.0;
+    for (var c = tid; c < np.cols; c = c + 256u) {
+      let v = x_in[base + c];
+      s2 = fma(v, v, s2);
+    }
+    sm_b[tid] = s2;
+    workgroupBarrier();
+    var stride = 128u;
+    loop {
+      if (stride == 0u) { break; }
+      if (tid < stride) { sm_b[tid] = sm_b[tid] + sm_b[tid + stride]; }
+      workgroupBarrier();
+      stride = stride >> 1u;
+    }
+    vari = max(sm_b[0] * inv_cols, 0.0);
+  } else {
+    // LayerNorm: two-pass centered variance eliminates catastrophic cancellation
+    // on large constant offsets (e.g. 10000 +/- 1)!
+    var s1 = 0.0;
+    for (var c = tid; c < np.cols; c = c + 256u) {
+      s1 = s1 + x_in[base + c];
+    }
+    sm_a[tid] = s1;
+    workgroupBarrier();
+    var stride = 128u;
+    loop {
+      if (stride == 0u) { break; }
+      if (tid < stride) { sm_a[tid] = sm_a[tid] + sm_a[tid + stride]; }
+      workgroupBarrier();
+      stride = stride >> 1u;
+    }
+    mean = sm_a[0] * inv_cols;
+
+    var s2 = 0.0;
+    for (var c = tid; c < np.cols; c = c + 256u) {
+      let d = x_in[base + c] - mean;
+      s2 = fma(d, d, s2);
+    }
+    sm_b[tid] = s2;
+    workgroupBarrier();
+    stride = 128u;
+    loop {
+      if (stride == 0u) { break; }
+      if (tid < stride) { sm_b[tid] = sm_b[tid] + sm_b[tid + stride]; }
+      workgroupBarrier();
+      stride = stride >> 1u;
+    }
+    vari = max(sm_b[0] * inv_cols, 0.0);
+  }
+
   let inv_std = inverseSqrt(vari + np.eps);
 
   for (var c = tid; c < np.cols; c = c + 256u) {
@@ -217,7 +249,7 @@ fn layernorm_rows(
   }
 }
 
-// 4. Spatial BatchNorm2D Inference: aux0 packs [mean(C), var(C), gamma(C), beta(C)]
+// 4A. Spatial BatchNorm2D Inference (packed): aux0 packs [mean(C), var(C), gamma(C), beta(C)]
 @compute @workgroup_size(256)
 fn batchnorm2d_infer(@builtin(global_invocation_id) gid: vec3<u32>) {
   let total = np.rows * np.C * np.HW; // rows = N
@@ -229,4 +261,18 @@ fn batchnorm2d_infer(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ga = aux0[2u * np.C + c];
   let be = aux0[3u * np.C + c];
   y_out[idx] = fma((x_in[idx] - mu) * inverseSqrt(vr + np.eps), ga, be);
+}
+
+// 4B. Spatial BatchNorm2D Inference (split buffers):
+//     aux0=gamma, aux1=beta, aux2=mean, aux3=variance (mode=0) or precomputed invStd/invVar (mode=1)
+@compute @workgroup_size(256)
+fn batchnorm2d_infer_split(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let total = np.rows * np.C * np.HW; // rows = N
+  let idx = gid.x;
+  if (idx >= total) { return; }
+  let c = (idx / np.HW) % np.C;
+  let mu = aux2[c];
+  let v_or_inv = aux3[c];
+  let inv_std = select(inverseSqrt(v_or_inv + np.eps), v_or_inv, np.mode == 1u);
+  y_out[idx] = fma((x_in[idx] - mu) * inv_std, aux0[c], aux1[c]);
 }

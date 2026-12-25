@@ -21,7 +21,7 @@ The library implements partial equivalents of NVIDIA's CUDA math ecosystem. Kern
 | `wgFFT` | cuFFT | 1D C2C (Radix-2/4 & multi-64), fused `R2C`/`C2R`, 2D / four-step C2C transpose + twiddle, `df64` 1D C2C FFT (`4` shaders) |
 | `wgRAND` | cuRAND | `Philox4x32-10` (raw `u32`, uniform, `df64` uniform, Box-Muller normal, log-normal, Poisson, exponential, gamma), `Sobol32` QMC (64D Joe–Kuo, optional Owen scrambling and inverse-normal transform) (`2` shaders) |
 | `wgTENSOR` | cuTENSOR | General N-D permute, tiled 2D transpose, broadcast elementwise ops, `df64` mode reduction, strided batched SGEMM, TTGT `einsum` (`5` shaders) |
-| `wgDNN` | cuDNN | Conv2D (`im2col`, `col2im`, fused bias+activation), depthwise `3×3` conv, online safe Softmax / LogSoftmax (+ backward), LayerNorm / RMSNorm, BatchNorm2D inference, `MaxPool2D` (+ argmax) / `AvgPool2D`, activations forward & backward (`ReLU`, `LeakyReLU`, `GELU`, `SiLU`, `Sigmoid`, `Tanh`, `SwiGLU`), $O(N)$-memory causal FlashAttention-2 (`6` shaders) |
+| `wgDNN` | cuDNN | Conv2D (`im2col`, `col2im`, fused bias+activation), depthwise `3×3` conv, online safe Softmax / LogSoftmax (+ backward), two-pass centered LayerNorm / RMSNorm, BatchNorm2D inference (packed & split), `MaxPool2D` (+ argmax) / `AvgPool2D`, activations forward & backward (`ReLU`, `LeakyReLU`, `GELU`, `SiLU`, `Sigmoid`, `Tanh`, `SwiGLU` fwd), FlashAttention-2–style forward attention in WGSL (FP32, $D \in \{32, 64, 128\}$, MHA/GQA/MQA, full or upper-left / lower-right causal masking, optional LSE) (`6` shaders) |
 | `wgGRAPH` | cuGraph | Frontier BFS, weighted SSSP, PageRank (CSR pull & `SELL-32` $M^T$ + teleportation), Shiloach–Vishkin connected components, triangle count, Jaccard similarity (`1` shader, `7` entry points) |
 | `wgSPATIAL` | cuSpatial / LBVH | 3D Morton codes, Karras LBVH build, double-buffered wavefront AABB refit, exact `k=8` k-NN, radius search, 2D point-in-polygon, Haversine distance (`2` shaders) |
 | `demos` | — | Interactive showcase shaders: batched SVD video denoiser, 2D FFT ocean & optical PSF lab, `gtsv2` hair simulation, sparse 2D fluid, `df64` orbital fit, corotational soft-body FEM (`11` shaders) |
@@ -32,7 +32,7 @@ Host helpers included in both `sdk/` and `rust/`: `f64ToDf64` / `packDf64Array` 
 
 - **No cross-workgroup spin-waits:** WebGPU does not guarantee forward progress across workgroups. Scan, radix sort, triangular solves (`SpSV`, `IC(0)`), graph coloring, and LBVH AABB refit use multi-pass, topological level-set, or double-buffered wavefront schedules so they do not deadlock across vendors.
 - **Emulated extended precision (`df64`):** WebGPU lacks native `f64` compute. `df64` pairs two `f32` values (`~48`-bit mantissa, `~14` decimal digits) with runtime-uniform anti-reassociation guards. On first `df64` use, the SDK runs a small FMA canary (`detectDf64Capabilities()`) and automatically falls back to Veltkamp–Dekker splitting on backends that do not fuse `fma` (such as SwiftShader).
-- **Single WGSL source of truth:** All `68` `.wgsl` files in `shaders/` are used verbatim by both `sdk/` and `rust/`.
+- **Single WGSL source of truth:** All `68` `.wgsl` files in `shaders/` are packaged into both `@suzuenhasa/wgnum` (`sdk/`) and the standalone `wgnum` Rust crate (`rust/`), with automated tests asserting byte-for-byte parity.
 
 ## Quickstart
 
@@ -99,11 +99,11 @@ Measured on one NVIDIA RTX 2070 (Turing, SM75) using WebGPU `timestamp-query` me
 | `wgFFT` | 2D C2C / `df64` 1D FFT | `1024²` / `1024 × 1024` | `0.282 ms` / `0.584 ms` | `0.191 ms` / `0.719 ms` (`cuFFT`) | `1.1e-6` / `9.56e-15` |
 | `wgRAND` | `Philox4x32` Normal | `64M` `f32` | `1.114 ms` (`241 GB/s`) | `2.947 ms` (`91 GB/s`, `cuRAND`) | Bit-exact `Philox` core |
 | `wgTENSOR` | 4D Permute / `einsum` `bhqd,bhkd->bhqk` | `64⁴` / `96×256²×64` | `0.341 ms` / `0.341 ms` (`2.36 TF`) | `1.759 ms` / `0.447 ms` | `maxErr = 0` / `1.48e-7` |
-| `wgDNN` | Conv2D `3×3` / Causal FlashAttention-2 | `8×64→128` / `4×8×{1K,8K}×64` | `1.44 ms` / `2.49` & `91.5 ms` | `1.72 ms` / `4.62 ms` (`1K`*) | `5.97e-7` / `≤2.3e-8`, `256 MiB` @ 8K |
+| `wgDNN` | Conv2D `3×3` / FlashAttention-2–style fwd | `8×64→128` / `4×8×{1K,8K}×64` | `1.44 ms` / `2.49` & `91.5 ms` | `1.72 ms` / `4.62 ms` (`1K`*) | `5.97e-7` / `≤2.3e-8`, `256 MiB` @ 8K |
 | `wgGRAPH` | PageRank ($M^T$, 30 iters) | `262K` V / `1.8M` E | `1.922 ms` | `4.673 ms` (`cuSPARSE`) | `rel L2 = 2.42e-7` vs FP64 |
 | `wgSPATIAL` | LBVH build + exact `k=8` k-NN | `65,536` 3D pts | `1.48 ms` + `3.53 ms` | `1.72 ms` + `7.05 ms` | `100%` recall (`1,024` checks) |
 
-*Note:* On Turing (SM75), PyTorch 2.10 / cuDNN 9 fused SDPA requires SM80+, so the `1K` CUDA baseline runs PyTorch's CUTLASS `MEM_EFFICIENT` FP32 backend. Full dense factorizations (`potrf`/`getrf`/`geqrf` at `2048×2048`) and host-synchronized dynamic BFS are slower in WebGPU than CUDA.
+*Note:* On Turing (SM75), PyTorch 2.10 / cuDNN 9 fused SDPA requires SM80+, so the `1K` CUDA baseline runs PyTorch's CUTLASS `MEM_EFFICIENT` FP32 backend rather than upstream FlashAttention-2. `wgnum`'s attention kernel is a FlashAttention-2–style FP32 forward kernel (`D ∈ {32, 64, 128}`, MHA/GQA/MQA, full / upper-left / lower-right causal, optional LSE; backward pass and FP16/BF16 are not implemented). Full dense factorizations (`potrf`/`getrf`/`geqrf` at `2048×2048`) and host-synchronized dynamic BFS are slower in WebGPU than CUDA.
 
 <details>
 <summary>Full RTX 2070 benchmark table (all 43 recorded kernels, M0–M10)</summary>

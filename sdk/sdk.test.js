@@ -232,5 +232,143 @@ describe("@suzuenhasa/wgnum SDK integrity & math helpers", () => {
     expect(p2.needsPermA).toBe(false);
     expect(p2.needsPermB).toBe(false);
     expect(p2.needsPermC).toBe(false);
+    // Both .permC (TS declaration) and .permCOut (legacy alias) must match
+    expect(p2.permC).toEqual(p2.permCOut);
+    expect(p1.permC).toEqual(p1.permCOut);
+
+    // Must reject invalid einsum equations loudly
+    expect(() => parseEinsumPlan("ij,jk->iz", [4, 4], [4, 4])).toThrow(); // undeclared output index
+    expect(() => parseEinsumPlan("ii,ij->j", [4, 4], [4, 4])).toThrow();  // repeated/diagonal index
+    expect(() => parseEinsumPlan("ij,jk->kk", [4, 4], [4, 4])).toThrow(); // repeated output index
+    expect(() => parseEinsumPlan("ij,jk->k", [4, 4], [4, 4])).toThrow();  // unilateral single-operand reduction
+    expect(() => parseEinsumPlan("ij->ji", [4, 4], [4, 4])).toThrow();    // non-binary
+  });
+
+  test("rust/shaders stays byte-for-byte identical to canonical shaders/", () => {
+    const RUST_SHADERS = resolve(import.meta.dir, "../rust/shaders");
+    const all = listAllShaders();
+    for (const s of all) {
+      const a = readFileSync(resolve(SHADERS_ROOT, s.path), "utf8");
+      const b = readFileSync(resolve(RUST_SHADERS, s.path), "utf8");
+      expect(b).toBe(a);
+    }
+  });
+
+  test("audit fixes: TS/JS API contracts, parameter aliases, validation guards, and expanded encoders", async () => {
+    globalThis.GPUBufferUsage ??= { UNIFORM: 64, COPY_DST: 8, STORAGE: 128, COPY_SRC: 4, MAP_READ: 1 };
+    globalThis.GPUMapMode ??= { READ: 1 };
+
+    const writtenUniforms = [];
+    const dispatchedPipes = [];
+    const dispatchedGrids = [];
+    const device = {
+      createShaderModule: ({ label }) => ({ label }),
+      createComputePipeline: ({ label, compute }) => ({ label, entryPoint: compute.entryPoint, getBindGroupLayout: () => ({}) }),
+      createBuffer: ({ size }) => ({ size, destroy: () => {} }),
+      createBindGroup: () => ({}),
+      createCommandEncoder: () => ({
+        clearBuffer() {},
+        beginComputePass: () => ({
+          _pipe: null,
+          setPipeline(p) { this._pipe = p; dispatchedPipes.push(p.label); },
+          setBindGroup() {},
+          dispatchWorkgroups(x, y = 1, z = 1) { dispatchedGrids.push([x, y, z]); },
+          end() {},
+        }),
+        copyBufferToBuffer() {},
+        finish: () => ({}),
+      }),
+      queue: {
+        writeBuffer: (_buf, _off, data) => {
+          writtenUniforms.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice());
+        },
+        submit: () => {},
+      },
+    };
+
+    const loadShaderText = async (p) => readFileSync(resolve(SHADERS_ROOT, p), "utf8");
+    const wg = createWgNum(device, { loadShaderText, useFma: true });
+    const enc = device.createCommandEncoder();
+    const mk = (size = 1024 * 1024) => ({ size, destroy() {} });
+
+    // 1. FlashAttention headDim validation, GQA, causalAlign, and optional LSE
+    await expect(wg.dnn.encodeFlashAttention(enc, { batchHeads: 2, seqQ: 8, seqK: 8, headDim: 96, Q: mk(), K: mk(), V: mk(), O: mk() })).rejects.toThrow();
+    await expect(wg.dnn.encodeFlashAttention(enc, { batchHeads: 2, seqQ: 8, seqK: 8, headDim: 64, causalAlign: "bad", Q: mk(), K: mk(), V: mk(), O: mk() })).rejects.toThrow();
+    await wg.dnn.encodeFlashAttention(enc, { batchHeads: 4, seqQ: 1, seqK: 5, headDim: 128, causal: true, causalAlign: "lower-right", numQHeads: 4, numKvHeads: 2, Q: mk(), K: mk(), V: mk(), O: mk(), lse: mk() });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:dnn/flash_attention:fa2_d128_lse");
+    const faUni = new DataView(writtenUniforms.at(-1).buffer);
+    expect(faUni.getUint32(12, true)).toBe(2); // lower-right causal
+    expect(faUni.getFloat32(16, true)).toBeCloseTo(1 / Math.sqrt(128), 6);
+    expect(faUni.getUint32(20, true)).toBe(2); // gqa_ratio = 4 / 2
+
+    // 2. Random Exp (lambda/rate) & Gamma (shape/scale and alpha/rate)
+    await wg.rand.encodePhiloxExp(enc, { nVec4: 16, output: mk(), lambda: 4.0 });
+    expect(new DataView(writtenUniforms.at(-1).buffer).getFloat32(16, true)).toBeCloseTo(4.0, 6);
+    await wg.rand.encodePhiloxGamma(enc, { nVec4: 16, output: mk(), shape: 3.0, scale: 2.0 });
+    const gamUni = new DataView(writtenUniforms.at(-1).buffer);
+    expect(gamUni.getFloat32(16, true)).toBeCloseTo(3.0, 6);
+    expect(gamUni.getFloat32(20, true)).toBeCloseTo(0.5, 6); // rate = 1 / scale
+    expect(() => wg.rand.encodePhiloxGamma(enc, { nVec4: 16, output: mk(), shape: 3, scale: 2, rate: 0.5 })).toThrow();
+
+    // 3. SwiGLU backward throws explicitly; TS aliases (total/input/alpha) work
+    await expect(wg.dnn.encodeActivation(enc, { total: 64, act: 6, isBackward: true, input: mk(), aux: mk(), output: mk() })).rejects.toThrow();
+    await wg.dnn.encodeActivation(enc, { total: 64, act: 1, alpha: 0.2, input: mk(), output: mk() });
+    expect(new DataView(writtenUniforms.at(-1).buffer).getFloat32(12, true)).toBeCloseTo(0.2, 6);
+
+    // 4. All 4 previously missing declared DNN methods exist and dispatch cleanly
+    await wg.dnn.encodeRmsNorm(enc, { rows: 8, cols: 32, input: mk(), gamma: mk(), output: mk() });
+    await wg.dnn.encodeSwiGLU(enc, { total: 128, gate: mk(), up: mk(), output: mk() });
+    await wg.dnn.encodeSoftmaxBackward(enc, { rows: 8, cols: 32, y: mk(), dy: mk(), dx: mk() });
+    await wg.dnn.encodeBatchNorm2d(enc, { N: 2, C: 4, HW: 16, input: mk(), gamma: mk(), beta: mk(), mean: mk(), variance: mk(), output: mk() });
+
+    // 5. encodePermute supports both { dstShape, srcPermStrides } and { srcShape, perm }
+    await wg.tensor.encodePermute(enc, { dstShape: [3, 4], srcPermStrides: [1, 3], src: mk(), dst: mk() });
+    await wg.tensor.encodePermute(enc, { srcShape: [4, 3], perm: [1, 0], src: mk(), dst: mk() });
+
+    // 6. Unaligned packed SGEMM routes to scalar-safe batched_sgemm; unaligned strided throws
+    await wg.blas.encodeSgemm(enc, { M: 5, N: 5, K: 5, A: mk(), B: mk(), C: mk() });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:tensor/batched_sgemm:main");
+    await expect(wg.blas.encodeSgemm(enc, { M: 5, N: 5, K: 5, ldA: 7, A: mk(), B: mk(), C: mk() })).rejects.toThrow();
+
+    // 7. Spatial omitted nQueries resolves to nPts (not NaN!) & default refit waves >= 30 for 31 pts
+    dispatchedGrids.length = 0;
+    const uRef = await wg.spatial.encodeLbvhRefitWaves(enc, { nPts: 31, nodes: mk() });
+    expect(dispatchedGrids.length).toBe(30);
+    uRef.destroy();
+    await wg.spatial.encodeLbvhKnn8(enc, { nPts: 64, nodes: mk(), queries: mk(), knnIdx: mk(), knnD2: mk() });
+    expect(dispatchedGrids.at(-1)[0]).toBe(1);
+    await expect(wg.spatial.encodeLbvhKnn8(enc, { nPts: 64, kNn: 12, nodes: mk(), queries: mk(), knnIdx: mk(), knnD2: mk() })).rejects.toThrow();
+
+    // 8. Newly exposed Core/Thrust, BLAS, Solver, Sparse, FFT, and Tensor encoders
+    (await wg.core.encodeExclusiveScan(enc, { n: 2048, input: mk(), output: mk() })).destroy();
+    (await wg.core.encodeRadixSortKV(enc, { n: 256, keysIn: mk(), valsIn: mk(), keysTmp: mk(), valsTmp: mk(), bits: 16 })).destroy();
+    await wg.blas.encodeSgemmNT(enc, { M: 8, N: 8, K: 8, A: mk(), B: mk(), C: mk() });
+    await wg.blas.encodeAxpy(enc, { n: 64, alpha: 2, X: mk(), Y: mk() });
+    await wg.blas.encodeDotDf64Pass1(enc, { n: 64, X: mk(), Y: mk(), partials: mk() });
+    await wg.blas.encodeSyrkLower(enc, { N: 16, K: 16, A: mk(), C: mk() });
+    await wg.blas.encodeTrsmRltDiag(enc, { M: 16, nb: 8, L: mk(), B: mk(), XPanel: mk(), ldL: 8, ldB: 8 });
+    await wg.solver.encodePotrfDiag64(enc, { nb: 16, ldA: 16, A: mk(), LDiag: mk(), info: mk() });
+    await wg.solver.encodeGetrfPanel64(enc, { N: 32, nb: 16, A: mk(), ipiv: mk(), LDiag: mk(), LPanel: mk(), info: mk() });
+    await wg.solver.encodeLaswpRows(enc, { N: 32, nb: 16, ipiv: mk(), A: mk() });
+    await wg.solver.encodeStrsmLlnUnit64(enc, { nb: 16, rem: 16, ldA: 32, LDiag: mk(), A: mk(), UPanel: mk() });
+    await wg.solver.encodeGeqrfPanel32(enc, { M: 64, ldA: 32, A: mk(), VPanel: mk(), TMat: mk(), tauOut: mk() });
+    await wg.solver.encodeQrApplyTw(enc, { rows: 64, rem: 32, ldA: 64, VPanel: mk(), TMat: mk(), A: mk(), WPanel: mk() });
+    await wg.solver.encodeTsOrthQr32(enc, { M: 64, Q: mk(), R: mk() });
+    await wg.solver.encodeTsGemmNN32(enc, { M: 64, K: 64, A: mk(), Q: mk(), Y: mk() });
+    await wg.solver.encodeTsGemmTN32(enc, { M: 64, N: 64, A: mk(), Q: mk(), Z: mk() });
+    await wg.solver.encodeTsGram32(enc, { M: 64, Q: mk(), Y: mk(), B: mk() });
+    await wg.solver.encodeTsLift32(enc, { M: 64, Q: mk(), W: mk(), out: mk() });
+    await wg.solver.encodeTsTranspose32(enc, { input: mk(), output: mk() });
+    await wg.sparse.encodeSpmvCsr(enc, { rows: 64, rowPtr: mk(), colIdx: mk(), vals: mk(), x: mk(), y: mk(), mode: "vec8" });
+    await wg.sparse.encodeSpmvBsr3x3(enc, { blockRows: 16, rowPtr: mk(), colIdx: mk(), vals: mk(), x: mk(), y: mk() });
+    await wg.sparse.encodeSpmmCsr(enc, { rows: 32, N: 32, rowPtr: mk(), colIdx: mk(), vals: mk(), B: mk(), C: mk() });
+    await wg.sparse.encodeSddmmCsr(enc, { rows: 32, K: 32, rowPtr: mk(), colIdx: mk(), A: mk(), B: mk(), CVals: mk() });
+    await wg.sparse.encodeCsrColorStep(enc, { rows: 32, roundColor: 1, rowPtr: mk(), colIdx: mk(), colorIn: mk(), colorOut: mk() });
+    await wg.sparse.encodeSpsvLevelStep(enc, { levelStart: 0, levelCount: 8, levelRows: mk(), rowPtr: mk(), colIdx: mk(), vals: mk(), rhs: mk(), x: mk() });
+    await wg.sparse.encodeIc0LevelStep(enc, { levelStart: 0, levelCount: 8, levelRows: mk(), rowPtr: mk(), colIdx: mk(), AVals: mk(), LVals: mk() });
+    await wg.sparse.encodeTransposeLToU(enc, { nnz: 64, l2uMap: mk(), LIn: mk(), UOut: mk() });
+    await wg.fft.encodeFft1d64Multi(enc, { batch: 16, input: mk(), output: mk() });
+    (await wg.fft.encodeFft2dC2C(enc, { H: 64, W: 64, input: mk(), scratch: mk(), output: mk() })).destroy();
+    await wg.tensor.encodeReduceStrided(enc, { outShape: [4], outInStride: [8], redShape: [8], redInStride: [1], src: mk(), dst: mk(), dstDf64: mk() });
   });
 });

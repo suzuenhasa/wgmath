@@ -68,11 +68,11 @@ export const SHADER_MANIFEST = {
   },
   dnn: {
     conv2d_im2col:    { path: "dnn/conv2d_im2col.wgsl",     entryPoints: ["im2col_nchw", "col2im_nchw", "conv_bias_act_nchw", "depthwise_conv2d_3x3"] },
-    norm_softmax:     { path: "dnn/norm_softmax.wgsl",      entryPoints: ["softmax_rows", "softmax_backward", "layernorm_rows", "batchnorm2d_infer"] },
+    norm_softmax:     { path: "dnn/norm_softmax.wgsl",      entryPoints: ["softmax_rows", "softmax_backward", "layernorm_rows", "batchnorm2d_infer", "batchnorm2d_infer_split"] },
     softmax_v4:       { path: "dnn/softmax_v4.wgsl",        entryPoints: ["main"] },
     pool2d:           { path: "dnn/pool2d.wgsl",            entryPoints: ["main"] },
     activation:       { path: "dnn/activation.wgsl",        entryPoints: ["main"] },
-    flash_attention:  { path: "dnn/flash_attention.wgsl",   entryPoints: ["main"] },
+    flash_attention:  { path: "dnn/flash_attention.wgsl",   entryPoints: ["main", "fa2_d32", "fa2_d64", "fa2_d128", "fa2_d32_lse", "fa2_d64_lse", "fa2_d128_lse"] },
   },
   graph: {
     graph_traverse:   { path: "graph/graph_traverse.wgsl",  entryPoints: ["bfs_level_step", "sssp_relax_step", "pagerank_pull_step", "pagerank_sell32_step", "cc_hook", "cc_compress", "triangle_jaccard_csr"] },
