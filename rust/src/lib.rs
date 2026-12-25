@@ -1,6 +1,6 @@
 //! `wgnum` — Zero-Dependency, Cross-Vendor Pure-WGSL GPU Numerics Library
 //!
-//! Embeds the exact same 69 `.wgsl` compute & render kernels verified across
+//! Embeds the exact same 78 `.wgsl` compute & render kernels verified across
 //! Dawn/DX12, Vulkan, and Apple Silicon Metal across all 10 CUDA-equivalent pillars
 //! (`wgBLAS`, `df64`, `wgSOLVER`, `wgSPARSE`, `wgFFT`, `wgThrust`, `wgRAND`,
 //! `wgTENSOR`, `wgDNN`, `wgGRAPH`, `wgSPATIAL`) plus pure-Rust host helpers for
@@ -14,6 +14,7 @@ pub mod core {
     pub const STREAM_COPY: &str = include_str!("../shaders/core/stream_copy.wgsl");
     pub const EXCLUSIVE_SCAN_U32: &str = include_str!("../shaders/core/exclusive_scan_u32.wgsl");
     pub const RADIX_SORT_U32: &str = include_str!("../shaders/core/radix_sort_u32.wgsl");
+    pub const THRUST_OPS: &str = include_str!("../shaders/core/thrust_ops.wgsl");
 
     /// Compose `df64.wgsl` library with any downstream `df64` shader body.
     pub fn compose_df64(body: &str) -> String {
@@ -25,6 +26,7 @@ pub mod core {
 pub mod blas {
     pub const LEVEL1_VEC: &str = include_str!("../shaders/blas/level1_vec.wgsl");
     pub const LEVEL2_GEMV_GER: &str = include_str!("../shaders/blas/level2_gemv_ger.wgsl");
+    pub const BLAS_EXTENDED: &str = include_str!("../shaders/blas/blas_extended.wgsl");
     pub const SGEMM_V0_NAIVE: &str = include_str!("../shaders/blas/sgemm_v0_naive.wgsl");
     pub const SGEMM_V2_TILED: &str = include_str!("../shaders/blas/sgemm_v2_tiled.wgsl");
     pub const SGEMM_NT_TILED: &str = include_str!("../shaders/blas/sgemm_nt_tiled.wgsl");
@@ -49,6 +51,7 @@ pub mod solver {
     pub const TS_ORTH_QR_32: &str = include_str!("../shaders/solver/ts_orth_qr_32.wgsl");
     pub const SYEVJ_32: &str = include_str!("../shaders/solver/syevj_32.wgsl");
     pub const GESVDJ_32: &str = include_str!("../shaders/solver/gesvdj_32.wgsl");
+    pub const SOLVER_EXTENDED: &str = include_str!("../shaders/solver/solver_extended.wgsl");
 }
 
 /// `wgSPARSE` (`cuSPARSE` + iterative solvers + deadlock-free level-sets) WGSL sources.
@@ -64,20 +67,23 @@ pub mod sparse {
     pub const CSRCOLOR_JP: &str = include_str!("../shaders/sparse/csrcolor_jp.wgsl");
     pub const SPMV_BSR3X3: &str = include_str!("../shaders/sparse/spmv_bsr3x3.wgsl");
     pub const SDDMM_CSR: &str = include_str!("../shaders/sparse/sddmm_csr.wgsl");
+    pub const SPARSE_EXTENDED: &str = include_str!("../shaders/sparse/sparse_extended.wgsl");
 }
 
-/// `wgFFT` (`cuFFT` / `vkFFT` pillar: 1D C2C, R2C/C2R, 2D Transpose/Four-Step, 14-digit `df64` FFT).
+/// `wgFFT` (`cuFFT` / `vkFFT` pillar: 1D C2C, R2C/C2R, Bluestein arbitrary-N, 2D/3D, 14-digit `df64` FFT).
 pub mod fft {
     pub const FFT_1D_C2C: &str = include_str!("../shaders/fft/fft_1d_c2c.wgsl");
     pub const FFT_1D_R2C_C2R: &str = include_str!("../shaders/fft/fft_1d_r2c_c2r.wgsl");
     pub const FFT_2D_C2C: &str = include_str!("../shaders/fft/fft_2d_c2c.wgsl");
     pub const FFT_1D_DF64_BODY: &str = include_str!("../shaders/fft/fft_1d_df64.wgsl");
+    pub const FFT_BLUESTEIN: &str = include_str!("../shaders/fft/fft_bluestein.wgsl");
 }
 
-/// `wgRAND` (`cuRAND` pillar: bit-exact Philox4x32-10, Uniform/df64/Normal/LogNormal/Poisson/Gamma, Sobol32 QMC).
+/// `wgRAND` (`cuRAND` pillar: bit-exact Philox4x32-10, Uniform/df64/Normal/LogNormal/Poisson/Gamma/Bernoulli/Binomial/Categorical, Sobol32 QMC).
 pub mod rand {
     pub const PHILOX4X32: &str = include_str!("../shaders/rand/philox4x32.wgsl");
     pub const SOBOL32_QMC: &str = include_str!("../shaders/rand/sobol32_qmc.wgsl");
+    pub const RAND_EXTENDED: &str = include_str!("../shaders/rand/rand_extended.wgsl");
 }
 
 /// `wgTENSOR` (`cuTENSOR` 2.0 pillar: N-D Permute, SMEM 2D Permute, Broadcast Elementwise, df64 Reduce, Batched SGEMM).
@@ -97,17 +103,20 @@ pub mod dnn {
     pub const POOL2D: &str = include_str!("../shaders/dnn/pool2d.wgsl");
     pub const ACTIVATION: &str = include_str!("../shaders/dnn/activation.wgsl");
     pub const FLASH_ATTENTION: &str = include_str!("../shaders/dnn/flash_attention.wgsl");
+    pub const DNN_TRAINING: &str = include_str!("../shaders/dnn/dnn_training.wgsl");
 }
 
-/// `wgGRAPH` (`cuGraph` pillar: Frontier BFS, Weighted SSSP, PageRank, Shiloach-Vishkin CC, Exact Triangles & Jaccard).
+/// `wgGRAPH` (`cuGraph` pillar: Frontier BFS, Weighted SSSP, PageRank, Shiloach-Vishkin CC, Triangles, LPA, k-Core, Katz, CSR Transpose).
 pub mod graph {
     pub const GRAPH_TRAVERSE: &str = include_str!("../shaders/graph/graph_traverse.wgsl");
+    pub const GRAPH_EXTENDED: &str = include_str!("../shaders/graph/graph_extended.wgsl");
 }
 
-/// `wgSPATIAL` (`cuSpatial` / LBVH pillar: Morton 3D, Karras LBVH, Wavefront Refit, Exact k-NN, Radius Search, PIP, Haversine).
+/// `wgSPATIAL` (`cuSpatial` / LBVH pillar: Morton 3D, Karras LBVH, Wavefront Refit, Exact k-NN 3D/ND, Radius CSR Lists, Multi-Polygon, WGS-84 Vincenty).
 pub mod spatial {
     pub const LBVH_KNN: &str = include_str!("../shaders/spatial/lbvh_knn.wgsl");
     pub const GEO_OPS: &str = include_str!("../shaders/spatial/geo_ops.wgsl");
+    pub const SPATIAL_EXTENDED: &str = include_str!("../shaders/spatial/spatial_extended.wgsl");
 }
 
 /// Interactive showcase demo WGSL sources (orbital fit, soft-body, fluid, hair/fur, SVD denoiser, 2D FFT lab).
@@ -265,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn all_69_wgsl_shader_files_parse_and_validate_with_naga() {
+    fn all_78_wgsl_shader_files_parse_and_validate_with_naga() {
         let df64_canary = core::compose_df64(core::DF64_CANARY_BODY);
         let orbital_fit = core::compose_df64(demos::ORBITAL_FIT_BODY);
         let fft_1d_df64 = core::compose_df64(fft::FFT_1D_DF64_BODY);
@@ -276,8 +285,10 @@ mod tests {
             ("core/stream_copy", core::STREAM_COPY),
             ("core/exclusive_scan_u32", core::EXCLUSIVE_SCAN_U32),
             ("core/radix_sort_u32", core::RADIX_SORT_U32),
+            ("core/thrust_ops", core::THRUST_OPS),
             ("blas/level1_vec", blas::LEVEL1_VEC),
             ("blas/level2_gemv_ger", blas::LEVEL2_GEMV_GER),
+            ("blas/blas_extended", blas::BLAS_EXTENDED),
             ("blas/sgemm_v0_naive", blas::SGEMM_V0_NAIVE),
             ("blas/sgemm_v2_tiled", blas::SGEMM_V2_TILED),
             ("blas/sgemm_nt_tiled", blas::SGEMM_NT_TILED),
@@ -298,6 +309,7 @@ mod tests {
             ("solver/ts_orth_qr_32", solver::TS_ORTH_QR_32),
             ("solver/syevj_32", solver::SYEVJ_32),
             ("solver/gesvdj_32", solver::GESVDJ_32),
+            ("solver/solver_extended", solver::SOLVER_EXTENDED),
             ("sparse/spmv_csr", sparse::SPMV_CSR),
             ("sparse/spmv_sell", sparse::SPMV_SELL),
             ("sparse/spmm_csr", sparse::SPMM_CSR),
@@ -309,12 +321,15 @@ mod tests {
             ("sparse/csrcolor_jp", sparse::CSRCOLOR_JP),
             ("sparse/spmv_bsr3x3", sparse::SPMV_BSR3X3),
             ("sparse/sddmm_csr", sparse::SDDMM_CSR),
+            ("sparse/sparse_extended", sparse::SPARSE_EXTENDED),
             ("fft/fft_1d_c2c", fft::FFT_1D_C2C),
             ("fft/fft_1d_r2c_c2r", fft::FFT_1D_R2C_C2R),
             ("fft/fft_2d_c2c", fft::FFT_2D_C2C),
             ("fft/fft_1d_df64", &fft_1d_df64),
+            ("fft/fft_bluestein", fft::FFT_BLUESTEIN),
             ("rand/philox4x32", rand::PHILOX4X32),
             ("rand/sobol32_qmc", rand::SOBOL32_QMC),
+            ("rand/rand_extended", rand::RAND_EXTENDED),
             ("tensor/tensor_permute", tensor::TENSOR_PERMUTE),
             ("tensor/tensor_permute_2d", tensor::TENSOR_PERMUTE_2D),
             ("tensor/tensor_elementwise", tensor::TENSOR_ELEMENTWISE),
@@ -326,9 +341,12 @@ mod tests {
             ("dnn/pool2d", dnn::POOL2D),
             ("dnn/activation", dnn::ACTIVATION),
             ("dnn/flash_attention", dnn::FLASH_ATTENTION),
+            ("dnn/dnn_training", dnn::DNN_TRAINING),
             ("graph/graph_traverse", graph::GRAPH_TRAVERSE),
+            ("graph/graph_extended", graph::GRAPH_EXTENDED),
             ("spatial/lbvh_knn", spatial::LBVH_KNN),
             ("spatial/geo_ops", spatial::GEO_OPS),
+            ("spatial/spatial_extended", spatial::SPATIAL_EXTENDED),
             ("demos/orbital_fit", &orbital_fit),
             ("demos/softbody_sim", demos::SOFTBODY_SIM),
             ("demos/softbody_render", demos::SOFTBODY_RENDER),

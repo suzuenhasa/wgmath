@@ -382,10 +382,107 @@ describe("@suzuenhasa/wgnum SDK integrity & math helpers", () => {
     await wg.graph.encodePageRankStep(enc, { nVerts: 2, alpha: 0.85, danglingMass: 0.5, rowPtr: mk(), colInd: mk(), edgeW: mk(), rankIn: mk(), rankOut: mk() });
     expect(new DataView(writtenUniforms.at(-1).buffer).getFloat32(20, true)).toBeCloseTo(0.2875, 6);
 
-    // 16 KiB workgroup storage guard on default-limit devices
+    // 16 KiB baseline workgroup storage auto-fallbacks (100% portable even on default 16 KiB WebGPU devices!)
     const smallDev = { ...device, limits: { maxComputeWorkgroupStorageSize: 16384 } };
     const wgSmall = createWgNum(smallDev, { loadShaderText, useFma: false });
-    await expect(wgSmall.solver.encodeGesvdjBatched16(enc, { batch: 1, A: mk(), U: mk(), S: mk(), V: mk() })).rejects.toThrow(/16384/);
-    await expect(wgSmall.blas.encodeTrsmRltDiag(enc, { M: 16, nb: 8, L: mk(), B: mk(), XPanel: mk(), ldL: 8, ldB: 8 })).rejects.toThrow(/16384/);
+    await wgSmall.solver.encodeGesvdjBatched16(enc, { batch: 5, A: mk(), U: mk(), S: mk(), V: mk() });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:solver/solver_extended:gesvdj_batched_16_16k");
+    await wgSmall.blas.encodeTrsmRltDiag(enc, { M: 16, nb: 16, L: mk(), B: mk(), XPanel: mk(), ldL: 16, ldB: 16 });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:solver/solver_extended:strsm_rlt_diag_32");
+    await wgSmall.solver.encodePotrfDiag64(enc, { nb: 16, ldA: 16, A: mk(), LDiag: mk(), info: mk() });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:solver/solver_extended:potrf_diag_32");
+    await wgSmall.solver.encodeStrsmLlnUnit64(enc, { nb: 16, rem: 16, ldA: 32, LDiag: mk(), A: mk(), UPanel: mk() });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:solver/solver_extended:strsm_lln_unit_32");
+    await expect(wgSmall.blas.encodeTrsmRltDiag(enc, { M: 16, nb: 64, L: mk(), B: mk(), XPanel: mk(), ldL: 64, ldB: 64 })).rejects.toThrow(/16384/);
+
+    // 10. Complete parity blitz: verify every single new extended encoder & turnkey orchestrator dispatches cleanly
+    (await wg.core.encodeExclusiveScan(enc, { n: 13, input: mk(), output: mk() })).destroy(); // arbitrary non-mult-4 n!
+    (await wg.core.encodeInclusiveScan(enc, { n: 13, input: mk(), output: mk() })).destroy();
+    await wg.core.encodeReducePass1(enc, { n: 64, input: mk(), partials: mk(), op: "sumSq" });
+    (await wg.core.encodeRadixSortF32KV(enc, { n: 64, keysIn: mk(), valsIn: mk() })).destroy();
+    (await wg.core.encodeRadixSortI32KV(enc, { n: 64, keysIn: mk(), valsIn: mk() })).destroy();
+    (await wg.core.encodeCompactF32(enc, { n: 64, input: mk(), flags: mk(), output: mk() })).destroy();
+    (await wg.core.encodeCompactIndices(enc, { n: 64, flags: mk(), output: mk() })).destroy();
+    (await wg.core.encodeUniqueU32(enc, { n: 64, sortedKeys: mk(), uniqueOut: mk() })).destroy();
+    (await wg.core.encodeReduceByKey(enc, { n: 64, sortedKeys: mk(), values: mk(), uniqueKeysOut: mk(), sumsOut: mk() })).destroy();
+    await wg.core.encodeGatherF32(enc, { n: 64, src: mk(), indices: mk(), dst: mk() });
+    await wg.core.encodeScatterF32(enc, { n: 64, src: mk(), indices: mk(), dst: mk() });
+
+    await wg.blas.encodeSwap(enc, { n: 64, X: mk(), Y: mk() });
+    await wg.blas.encodeRot(enc, { n: 64, X: mk(), Y: mk(), c: 0.6, s: 0.8 });
+    await wg.blas.encodeIaminPass1(enc, { n: 64, x: mk(), minVals: mk(), minIdx: mk() });
+    await wg.blas.encodeSymv(enc, { N: 16, A: mk(), x: mk(), y: mk() });
+    await wg.blas.encodeTrmv(enc, { N: 16, A: mk(), x: mk(), y: mk() });
+    (await wg.blas.encodeTrsv(enc, { N: 16, A: mk(), b: mk(), x: mk() })).destroy();
+    (await wg.blas.encodeTrsm(enc, { M: 16, N: 8, A: mk(), B: mk(), C: mk(), side: "left", upper: true, trans: true })).destroy();
+    await wg.blas.encodeSymm(enc, { M: 16, N: 8, A: mk(), B: mk(), C: mk() });
+    await wg.blas.encodeTrmm(enc, { M: 16, N: 8, A: mk(), B: mk(), C: mk() });
+    await wg.blas.encodeCgemm(enc, { M: 16, N: 16, K: 16, A: mk(), B: mk(), C: mk(), conjA: true });
+
+    await wg.solver.encodeLdlt32(enc, { n: 16, A: mk(), L: mk(), D: mk(), piv: mk() });
+    await wg.solver.encodeLdltSolve32(enc, { n: 16, nrhs: 4, L: mk(), D: mk(), piv: mk(), B: mk(), X: mk() });
+    await wg.solver.encodeRefineResidualDf64(enc, { M: 16, N: 16, nrhs: 2, A: mk(), X: mk(), B: mk(), R: mk() });
+    (await wg.solver.encodeBlockedPotrf(enc, { N: 64, A: mk(), info: mk() })).destroy();
+    (await wg.solver.encodeBlockedGetrf(enc, { N: 64, A: mk(), ipiv: mk(), info: mk() })).destroy();
+    (await wg.solver.encodeBlockedGeqrf(enc, { M: 64, N: 64, A: mk(), tauOut: mk() })).destroy();
+    (await wg.solver.encodeSvdRectThin(enc, { M: 64, N: 16, A: mk(), U: mk(), S: mk(), V: mk() })).destroy();
+
+    await wg.sparse.encodeGtsvBatched64(enc, { m: 16, batch: 32, dl: mk(), d: mk(), du: mk(), rhs: mk(), x: mk(), info: mk() });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:sparse/gtsv_batched_64:gtsv_batched_64_checked");
+    await wg.sparse.encodeIlu0LevelStep(enc, { levelStart: 0, levelCount: 8, levelRows: mk(), rowPtr: mk(), colIdx: mk(), diagPos: mk(), AVals: mk(), LUVals: mk() });
+    await wg.sparse.encodeSpsmLevelStep(enc, { levelStart: 0, levelCount: 8, nrhs: 4, levelRows: mk(), rowPtr: mk(), colIdx: mk(), vals: mk(), B: mk(), X: mk() });
+    await wg.sparse.encodeCooToCsrPtr(enc, { rows: 16, nnz: 64, sortedCooRows: mk(), rowPtrOut: mk() });
+
+    (await wg.fft.encodeFft1dFourStep(enc, { n: 4096, batch: 1, input: mk(), output: mk() })).destroy();
+    (await wg.fft.encodeFft1dArbitrary(enc, { n: 100, batch: 2, input: mk(), output: mk() })).destroy();
+    (await wg.fft.encodeFft2dR2C(enc, { H: 64, W: 128, input: mk(), output: mk() })).destroy();
+    (await wg.fft.encodeFft2dC2R(enc, { H: 64, W: 128, input: mk(), output: mk() })).destroy();
+    (await wg.fft.encodeFft3dC2C(enc, { D: 64, H: 64, W: 64, input: mk(), output: mk() })).destroy();
+    const plan = await wg.fft.createPlan({ type: "2d", H: 64, W: 64 });
+    (await plan.encode(enc, { input: mk(), output: mk() })).destroy();
+    plan.destroy();
+
+    await wg.rand.encodePhiloxBernoulli(enc, { n: 256, p: 0.3, output: mk() });
+    await wg.rand.encodePhiloxBinomial(enc, { n: 256, trials: 10, p: 0.4, output: mk() });
+    await wg.rand.encodePhiloxCategorical(enc, { n: 256, numClasses: 5, cdf: mk(), output: mk() });
+
+    (await wg.tensor.encodeEinsum(enc, { expr: "bhqd,bhkd->bhqk", shapeA: [2, 2, 8, 4], shapeB: [2, 2, 8, 4], A: mk(), B: mk(), C: mk() })).destroy();
+
+    (await wg.dnn.encodeConv2d(enc, { N: 1, Cin: 4, Hin: 8, Win: 8, Cout: 8, input: mk(), weight: mk(), bias: mk(), output: mk() })).destroy();
+    (await wg.dnn.encodeLayerNormBackward(enc, { rows: 4, cols: 16, input: mk(), gamma: mk(), dY: mk(), dX: mk(), dGamma: mk(), dBeta: mk() })).destroy();
+    (await wg.dnn.encodeRmsNormBackward(enc, { rows: 4, cols: 16, input: mk(), gamma: mk(), dY: mk(), dX: mk(), dGamma: mk() })).destroy();
+    await wg.dnn.encodeSwiGLUBackward(enc, { n: 64, gate: mk(), up: mk(), dY: mk(), dGate: mk(), dUp: mk() });
+    (await wg.dnn.encodePool2dBackward(enc, { N: 1, C: 4, Hin: 8, Win: 8, dY: mk(), argmax: mk(), dX: mk() })).destroy();
+    await wg.dnn.encodeBatchNorm2dBackward(enc, { N: 2, C: 4, HW: 16, input: mk(), dY: mk(), gamma: mk(), mean: mk(), variance: mk(), dX: mk(), dGamma: mk(), dBeta: mk() });
+    await wg.dnn.encodeDropout(enc, { n: 128, pDrop: 0.2, input: mk(), output: mk() });
+    await wg.dnn.encodeFlashAttentionBackward(enc, { batchHeads: 4, seqQ: 16, seqK: 16, headDim: 64, Q: mk(), K: mk(), V: mk(), O: mk(), dO: mk(), lse: mk(), dQ: mk(), dK: mk(), dV: mk() });
+
+    (await wg.graph.encodeCsrTranspose(enc, { nRows: 16, nnz: 32, rowPtr: mk(), colInd: mk(), tRowPtr: mk(), tColInd: mk(), tVals: mk(), normalizeByOutDeg: true })).destroy();
+    await wg.graph.encodeLpaStep(enc, { nVerts: 16, rowPtr: mk(), colInd: mk(), labelsIn: mk(), labelsOut: mk(), changed: mk() });
+    await wg.graph.encodeKcoreStep(enc, { nVerts: 16, k: 3, rowPtr: mk(), colInd: mk(), activeIn: mk(), activeOut: mk(), changed: mk() });
+    await wg.graph.encodeKatzStep(enc, { nVerts: 16, rowPtr: mk(), colInd: mk(), cIn: mk(), cOut: mk() });
+
+    (await wg.spatial.buildLbvh(enc, { nPts: 32, ptsIn: mk(), nodes: mk() })).destroy();
+    await wg.spatial.encodeLbvhRadiusFill(enc, { nPts: 32, radius: 0.2, nodes: mk(), queries: mk(), offsets: mk(), maxOut: 128, nbrIdx: mk(), nbrD2: mk() });
+    await wg.spatial.encodeLbvhKnn32(enc, { nPts: 32, kNn: 16, nodes: mk(), queries: mk(), knnIdx: mk(), knnD2: mk() });
+    await wg.spatial.encodeKnnNd(enc, { nPts: 32, nQueries: 8, dim: 6, kNn: 4, refPts: mk(), queryPts: mk(), knnIdx: mk(), knnD2: mk() });
+    await wg.spatial.encodePointInMultiPolygon(enc, { nPts: 16, nPolys: 2, pts: mk(), verts: mk(), polyRingOff: mk(), ringVertOff: mk(), outU32: mk() });
+    await wg.spatial.encodeWgs84VincentyKm(enc, { nPts: 16, ptsA: mk(), ptsB: mk(), outF32: mk() });
+
+    // 11. Enforce 100% JS runtime parity against EVERY declared namespace method in index.d.ts!
+    const dts = readFileSync(resolve(import.meta.dir, "index.d.ts"), "utf8");
+    const nsNames = ["core", "blas", "solver", "sparse", "fft", "rand", "tensor", "dnn", "graph", "spatial"];
+    let totalChecked = 0;
+    for (const ns of nsNames) {
+      const m = dts.match(new RegExp(`  ${ns}: \\{([\\s\\S]*?)\\n  \\};`));
+      expect(m).toBeTruthy();
+      const methodNames = [...m[1].matchAll(/^\s{4}([a-zA-Z0-9_]+)\s*[:(]/gm)].map((x) => x[1]);
+      expect(methodNames.length).toBeGreaterThan(0);
+      for (const fn of methodNames) {
+        expect(typeof wg[ns][fn]).toBe("function");
+        totalChecked++;
+      }
+    }
+    expect(totalChecked).toBeGreaterThanOrEqual(145);
   });
 });

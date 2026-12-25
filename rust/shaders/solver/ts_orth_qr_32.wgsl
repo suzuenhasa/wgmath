@@ -21,6 +21,7 @@ struct OrthParams {
 var<workgroup> red_qr: array<f32, 256>;
 var<workgroup> h_vec: array<f32, 32>;
 var<workgroup> inv_nrm_wg: f32;
+var<workgroup> nrm0_wg: f32;
 
 @compute @workgroup_size(32, 8)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
@@ -38,6 +39,24 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
     workgroupBarrier();
 
     for (var k = 0u; k < P; k = k + 1u) {
+        // Record initial column norm before projection to detect exact rank deficiency
+        var init_n2 = 0.0;
+        var r_init = tid;
+        loop {
+            if (r_init >= M) { break; }
+            let v0 = Q_io[r_init * 32u + k];
+            init_n2 = fma(v0, v0, init_n2);
+            r_init = r_init + 256u;
+        }
+        red_qr[tid] = init_n2;
+        workgroupBarrier();
+        for (var s = 128u; s > 0u; s = s >> 1u) {
+            if (tid < s) { red_qr[tid] = red_qr[tid] + red_qr[tid + s]; }
+            workgroupBarrier();
+        }
+        if (tid == 0u) { nrm0_wg = sqrt(red_qr[0]); }
+        workgroupBarrier();
+
         // Two orthogonalization passes (DGKS reorthogonalization -> ||Q^T Q - I|| ~ 1e-7!)
         for (var pass_i = 0u; pass_i < 2u; pass_i = pass_i + 1u) {
             if (k > 0u) {
@@ -101,8 +120,15 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
 
         if (tid == 0u) {
             let nrm = sqrt(red_qr[0]);
-            R_out[k * 32u + k] = nrm;
-            inv_nrm_wg = select(0.0, 1.0 / nrm, nrm > 1e-30);
+            let tol = max(nrm0_wg * 1e-5, 1e-30);
+            if (nrm > tol) {
+                R_out[k * 32u + k] = nrm;
+                inv_nrm_wg = 1.0 / nrm;
+            } else {
+                // Rank-deficient column: zero cleanly instead of amplifying FP32 rounding noise!
+                R_out[k * 32u + k] = 0.0;
+                inv_nrm_wg = 0.0;
+            }
         }
         storageBarrier();
         workgroupBarrier();

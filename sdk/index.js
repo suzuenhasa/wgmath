@@ -102,16 +102,6 @@ export function csrToSell32(rows, rowPtr, colIdx, vals) {
       }
     }
   }
-  function assertWorkgroupStorage(fnName, requiredBytes) {
-    const lim = device.limits?.maxComputeWorkgroupStorageSize;
-    if (typeof lim === "number" && lim < requiredBytes) {
-      throw new RangeError(
-        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
-        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
-      );
-    }
-  }
-
   return { rows, numSlices, sliceOff, sellCol, sellVal, sellLen };
 }
 
@@ -148,16 +138,6 @@ export function analyzeLevelSets(rows, lowerRowPtr, lowerColIdx) {
   for (let r = 0; r < rows; r++) {
     levelRows[cursor[rowLevel[r]]++] = r;
   }
-  function assertWorkgroupStorage(fnName, requiredBytes) {
-    const lim = device.limits?.maxComputeWorkgroupStorageSize;
-    if (typeof lim === "number" && lim < requiredBytes) {
-      throw new RangeError(
-        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
-        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
-      );
-    }
-  }
-
   return { rows, numLevels, levelPtr, levelCounts, levelRows, rowLevel };
 }
 
@@ -290,16 +270,6 @@ export function parseEinsumPlan(expr, shapeA, shapeB) {
   const permB = permFor(bModes, targetB);
   const permC = permFor(targetC, oModes);
 
-  function assertWorkgroupStorage(fnName, requiredBytes) {
-    const lim = device.limits?.maxComputeWorkgroupStorageSize;
-    if (typeof lim === "number" && lim < requiredBytes) {
-      throw new RangeError(
-        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
-        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
-      );
-    }
-  }
-
   return {
     expr: cleaned,
     batchModes, freeAModes, freeBModes, contractModes,
@@ -375,16 +345,6 @@ export async function requestOptimalDevice(options = {}) {
   } catch {
     device = await adapter.requestDevice({ requiredFeatures });
   }
-  function assertWorkgroupStorage(fnName, requiredBytes) {
-    const lim = device.limits?.maxComputeWorkgroupStorageSize;
-    if (typeof lim === "number" && lim < requiredBytes) {
-      throw new RangeError(
-        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
-        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
-      );
-    }
-  }
-
   return { adapter, device, features: requiredFeatures };
 }
 
@@ -461,17 +421,7 @@ export function createWgNum(device, options = {}) {
    */
   async function detectDf64Capabilities() {
     if (typeof options.useFma === "boolean") {
-      function assertWorkgroupStorage(fnName, requiredBytes) {
-    const lim = device.limits?.maxComputeWorkgroupStorageSize;
-    if (typeof lim === "number" && lim < requiredBytes) {
-      throw new RangeError(
-        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
-        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
-      );
-    }
-  }
-
-  return {
+      return {
         hasFusedFma: options.useFma,
         hasGuardedTwoSum: true,
         dekkerFallbackSafe: true,
@@ -517,17 +467,7 @@ export function createWgNum(device, options = {}) {
         const guardSumLo = f32[3];
         const dekkerProdLo = f32[5];
         const fmaProdLo = f32[7];
-        function assertWorkgroupStorage(fnName, requiredBytes) {
-    const lim = device.limits?.maxComputeWorkgroupStorageSize;
-    if (typeof lim === "number" && lim < requiredBytes) {
-      throw new RangeError(
-        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
-        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
-      );
-    }
-  }
-
-  return {
+        return {
           hasFusedFma: Math.abs(fmaProdLo - expectedProdLo) < 1e-12,
           hasGuardedTwoSum: Math.abs(guardSumLo - expectedSumLo) < 1e-12,
           dekkerFallbackSafe: Math.abs(dekkerProdLo - expectedProdLo) < 1e-12,
@@ -536,17 +476,7 @@ export function createWgNum(device, options = {}) {
           source: "gpu-canary",
         };
       } catch (_err) {
-        function assertWorkgroupStorage(fnName, requiredBytes) {
-    const lim = device.limits?.maxComputeWorkgroupStorageSize;
-    if (typeof lim === "number" && lim < requiredBytes) {
-      throw new RangeError(
-        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
-        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
-      );
-    }
-  }
-
-  return {
+        return {
           hasFusedFma: false,
           hasGuardedTwoSum: true,
           dekkerFallbackSafe: true,
@@ -648,10 +578,20 @@ export function createWgNum(device, options = {}) {
       return u;
     },
 
-    /** Full deadlock-free multi-pass exclusive scan over `n` u32 elements (n must be a multiple of 4, <= 67,108,864). */
+    /** Full deadlock-free multi-pass exclusive scan over `n` u32 elements (supports ANY positive integer n!). */
     async encodeExclusiveScan(encoder, { n, input, output }) {
-      if (!Number.isInteger(n) || n <= 0 || (n & 3) !== 0) {
-        throw new RangeError(`encodeExclusiveScan: n must be a positive multiple of 4 (got ${n})`);
+      if (!Number.isInteger(n) || n <= 0) {
+        throw new RangeError(`encodeExclusiveScan: n must be a positive integer (got ${n})`);
+      }
+      if ((n & 3) !== 0) {
+        const nPad = Math.ceil(n / 4) * 4;
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const inPad = device.createBuffer({ size: nPad * 4, usage: S });
+        const outPad = device.createBuffer({ size: nPad * 4, usage: S });
+        encoder.copyBufferToBuffer(input, 0, inPad, 0, n * 4);
+        const h = await this.encodeExclusiveScan(encoder, { n: nPad, input: inPad, output: outPad });
+        encoder.copyBufferToBuffer(outPad, 0, output, 0, n * 4);
+        return makeCompositeHandle([h, inPad, outPad]);
       }
       const nVec4 = n >>> 2;
       const numWgs = Math.ceil(nVec4 / 256);
@@ -674,6 +614,56 @@ export function createWgNum(device, options = {}) {
       cleanup.push(await this.encodeExclusiveScan(encoder, { n: blk1Pad, input: blk1, output: blk1Off }));
       cleanup.push(await this.encodeScanAddOffsets(encoder, { nVec4, output, blockOffsets: blk1Off }));
       return makeCompositeHandle(cleanup);
+    },
+
+    /** Full deadlock-free inclusive scan over `n` u32 elements (any positive integer n). */
+    async encodeInclusiveScan(encoder, { n, input, output }) {
+      const h1 = await this.encodeExclusiveScan(encoder, { n, input, output });
+      const pipe = await getPipeline("core", "thrust_ops", "scan_inclusive_fix");
+      const u = makeUniform(new Uint32Array([n, 0, 0, 0]));
+      const bg = device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 2, resource: { buffer: input } },
+          { binding: 5, resource: { buffer: output } },
+        ],
+      });
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+      pass.dispatchWorkgroups(Math.ceil(n / 256));
+      pass.end();
+      return makeCompositeHandle([h1, u]);
+    },
+
+    /** Parallel reduction pass 1 (op: "sum" | "min" | "max" | "prod" | "sumSq"; sum/sumSq use df64!). */
+    async encodeReducePass1(encoder, { n, input, partials, op = "sum", numWorkgroups, useFma }) {
+      const opMap = { sum: 0, min: 1, max: 2, prod: 3, sumSq: 4 };
+      const opCode = typeof op === "number" ? op : opMap[op];
+      if (opCode === undefined || opCode < 0 || opCode > 4) {
+        throw new RangeError(`encodeReducePass1: unsupported op "${op}"`);
+      }
+      const effectiveFma = await resolveUseFma(useFma);
+      const wgs = numWorkgroups ?? Math.min(256, Math.max(1, Math.ceil(n / 256)));
+      const pipe = await getPipeline("core", "thrust_ops", "reduce_f32_pass1");
+      const ab = new ArrayBuffer(16), dv = new DataView(ab);
+      dv.setUint32(0, n, true); dv.setUint32(4, opCode, true);
+      dv.setFloat32(8, 0.0, true); dv.setUint32(12, effectiveFma ? 1 : 0, true);
+      const u = makeUniform(new Uint8Array(ab));
+      const bg = device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 1, resource: { buffer: input } },
+          { binding: 6, resource: { buffer: partials } },
+        ],
+      });
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+      pass.dispatchWorkgroups(wgs);
+      pass.end();
+      u.numWorkgroups = wgs;
+      return u;
     },
 
     async encodeRadixHist(encoder, { n, shift, numWgs = Math.ceil(n / 256), keysIn, hist }) {
@@ -739,6 +729,253 @@ export function createWgNum(device, options = {}) {
       }
       return makeCompositeHandle(cleanup);
     },
+
+    /** Complete IEEE-754 order-preserving FP32 Key-Value GPU Radix Sort (handles negative & positive floats!). */
+    async encodeRadixSortF32KV(encoder, { n, keysIn, valsIn, keysTmp, valsTmp }) {
+      const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+      const uKeys = device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const uKeysTmp = keysTmp ?? device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const uValsTmp = valsTmp ?? device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const pEnc = await getPipeline("core", "thrust_ops", "radix_f32_encode");
+      const pDec = await getPipeline("core", "thrust_ops", "radix_f32_decode");
+      const u = makeUniform(new Uint32Array([n, 0, 0, 0]));
+      const wgs = Math.ceil(n / 256);
+
+      const bgEnc = device.createBindGroup({
+        layout: pEnc.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 1, resource: { buffer: keysIn } },
+          { binding: 5, resource: { buffer: uKeys } },
+        ],
+      });
+      let pass = encoder.beginComputePass();
+      pass.setPipeline(pEnc); pass.setBindGroup(0, bgEnc); pass.dispatchWorkgroups(wgs); pass.end();
+
+      const hSort = await this.encodeRadixSortKV(encoder, { n, keysIn: uKeys, valsIn, keysTmp: uKeysTmp, valsTmp: uValsTmp, bits: 32 });
+
+      const bgDec = device.createBindGroup({
+        layout: pDec.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 2, resource: { buffer: uKeys } },
+          { binding: 4, resource: { buffer: keysIn } },
+        ],
+      });
+      pass = encoder.beginComputePass();
+      pass.setPipeline(pDec); pass.setBindGroup(0, bgDec); pass.dispatchWorkgroups(wgs); pass.end();
+
+      const cleanup = [u, hSort, uKeys];
+      if (!keysTmp) cleanup.push(uKeysTmp);
+      if (!valsTmp) cleanup.push(uValsTmp);
+      return makeCompositeHandle(cleanup);
+    },
+
+    /** Complete signed INT32 Key-Value GPU Radix Sort (XOR sign-bit flip before & after 32-bit sort). */
+    async encodeRadixSortI32KV(encoder, { n, keysIn, valsIn, keysTmp, valsTmp }) {
+      const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+      const uKeys = device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const uKeysTmp = keysTmp ?? device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const uValsTmp = valsTmp ?? device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const pFlip = await getPipeline("core", "thrust_ops", "radix_i32_flip");
+      const u = makeUniform(new Uint32Array([n, 0, 0, 0]));
+      const wgs = Math.ceil(n / 256);
+
+      let bg = device.createBindGroup({
+        layout: pFlip.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 2, resource: { buffer: keysIn } },
+          { binding: 5, resource: { buffer: uKeys } },
+        ],
+      });
+      let pass = encoder.beginComputePass();
+      pass.setPipeline(pFlip); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wgs); pass.end();
+
+      const hSort = await this.encodeRadixSortKV(encoder, { n, keysIn: uKeys, valsIn, keysTmp: uKeysTmp, valsTmp: uValsTmp, bits: 32 });
+
+      bg = device.createBindGroup({
+        layout: pFlip.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 2, resource: { buffer: uKeys } },
+          { binding: 5, resource: { buffer: keysIn } },
+        ],
+      });
+      pass = encoder.beginComputePass();
+      pass.setPipeline(pFlip); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wgs); pass.end();
+
+      const cleanup = [u, hSort, uKeys];
+      if (!keysTmp) cleanup.push(uKeysTmp);
+      if (!valsTmp) cleanup.push(uValsTmp);
+      return makeCompositeHandle(cleanup);
+    },
+
+    /** Stream compaction (`copy_if` / `select`) for f32 arrays using binary 0/1 flags. */
+    async encodeCompactF32(encoder, { n, input, flags, output, scannedOut }) {
+      const scanBuf = scannedOut ?? device.createBuffer({ size: Math.max(16, n * 4), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      const hScan = await this.encodeExclusiveScan(encoder, { n, input: flags, output: scanBuf });
+      const pipe = await getPipeline("core", "thrust_ops", "compact_scatter_f32");
+      const u = makeUniform(new Uint32Array([n, 0, 0, 0]));
+      const bg = device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 1, resource: { buffer: input } },
+          { binding: 2, resource: { buffer: flags } },
+          { binding: 3, resource: { buffer: scanBuf } },
+          { binding: 4, resource: { buffer: output } },
+        ],
+      });
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(n / 256)); pass.end();
+      const cleanup = [u, hScan];
+      if (!scannedOut) cleanup.push(scanBuf);
+      return makeCompositeHandle(cleanup);
+    },
+
+    /** Stream compaction of indices `i` where `flags[i] != 0`. */
+    async encodeCompactIndices(encoder, { n, flags, output, scannedOut }) {
+      const scanBuf = scannedOut ?? device.createBuffer({ size: Math.max(16, n * 4), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      const hScan = await this.encodeExclusiveScan(encoder, { n, input: flags, output: scanBuf });
+      const pipe = await getPipeline("core", "thrust_ops", "compact_scatter_u32");
+      const u = makeUniform(new Uint32Array([n, 0, 0, 0]));
+      const bg = device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 2, resource: { buffer: flags } },
+          { binding: 3, resource: { buffer: scanBuf } },
+          { binding: 5, resource: { buffer: output } },
+        ],
+      });
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(n / 256)); pass.end();
+      const cleanup = [u, hScan];
+      if (!scannedOut) cleanup.push(scanBuf);
+      return makeCompositeHandle(cleanup);
+    },
+
+    /** Deduplicate a sorted u32 key array (`thrust::unique`). Optional `scannedOut` receives head offsets. */
+    async encodeUniqueU32(encoder, { n, sortedKeys, uniqueOut, flagsOut, scannedOut }) {
+      const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+      const flags = flagsOut ?? device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const scanBuf = scannedOut ?? device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const pMark = await getPipeline("core", "thrust_ops", "unique_mark_u32");
+      const pScat = await getPipeline("core", "thrust_ops", "compact_scatter_u32");
+      const u0 = makeUniform(new Uint32Array([n, 0, 0, 0]));
+      const u1 = makeUniform(new Uint32Array([n, 1, 0, 0]));
+      const wgs = Math.ceil(n / 256);
+
+      let bg = device.createBindGroup({
+        layout: pMark.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u0 } },
+          { binding: 2, resource: { buffer: sortedKeys } },
+          { binding: 5, resource: { buffer: flags } },
+        ],
+      });
+      let pass = encoder.beginComputePass();
+      pass.setPipeline(pMark); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wgs); pass.end();
+
+      const hScan = await this.encodeExclusiveScan(encoder, { n, input: flags, output: scanBuf });
+
+      bg = device.createBindGroup({
+        layout: pScat.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u1 } },
+          { binding: 2, resource: { buffer: sortedKeys } },
+          { binding: 3, resource: { buffer: scanBuf } },
+          { binding: 5, resource: { buffer: uniqueOut } },
+        ],
+      });
+      pass = encoder.beginComputePass();
+      pass.setPipeline(pScat); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wgs); pass.end();
+
+      const cleanup = [u0, u1, hScan];
+      if (!flagsOut) cleanup.push(flags);
+      if (!scannedOut) cleanup.push(scanBuf);
+      return makeCompositeHandle(cleanup);
+    },
+
+    /** Segmented `reduce_by_key` over sorted u32 keys and f32 values (exact df64 per-segment sum!). */
+    async encodeReduceByKey(encoder, { n, sortedKeys, values, uniqueKeysOut, sumsOut, flagsOut, scannedOut }) {
+      const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+      const flags = flagsOut ?? device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const scanBuf = scannedOut ?? device.createBuffer({ size: Math.max(16, n * 4), usage: S });
+      const pMark = await getPipeline("core", "thrust_ops", "unique_mark_u32");
+      const pSeg = await getPipeline("core", "thrust_ops", "reduce_by_key_seg");
+      const u = makeUniform(new Uint32Array([n, 0, 0, 0]));
+      const wgs = Math.ceil(n / 256);
+
+      let bg = device.createBindGroup({
+        layout: pMark.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 2, resource: { buffer: sortedKeys } },
+          { binding: 5, resource: { buffer: flags } },
+        ],
+      });
+      let pass = encoder.beginComputePass();
+      pass.setPipeline(pMark); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wgs); pass.end();
+
+      const hScan = await this.encodeExclusiveScan(encoder, { n, input: flags, output: scanBuf });
+
+      bg = device.createBindGroup({
+        layout: pSeg.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 1, resource: { buffer: values } },
+          { binding: 2, resource: { buffer: sortedKeys } },
+          { binding: 3, resource: { buffer: scanBuf } },
+          { binding: 4, resource: { buffer: sumsOut } },
+          { binding: 5, resource: { buffer: uniqueKeysOut } },
+        ],
+      });
+      pass = encoder.beginComputePass();
+      pass.setPipeline(pSeg); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wgs); pass.end();
+
+      const cleanup = [u, hScan];
+      if (!flagsOut) cleanup.push(flags);
+      if (!scannedOut) cleanup.push(scanBuf);
+      return makeCompositeHandle(cleanup);
+    },
+
+    /** Gather `dst[i] = src[indices[i]]` for f32 arrays. */
+    async encodeGatherF32(encoder, { n, src, indices, dst }) {
+      const pipe = await getPipeline("core", "thrust_ops", "gather_f32");
+      const u = makeUniform(new Uint32Array([n, 0, 0, 0]));
+      const bg = device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 1, resource: { buffer: src } },
+          { binding: 2, resource: { buffer: indices } },
+          { binding: 4, resource: { buffer: dst } },
+        ],
+      });
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(n / 256)); pass.end();
+      return u;
+    },
+
+    /** Scatter `dst[indices[i]] = src[i]` for f32 arrays. */
+    async encodeScatterF32(encoder, { n, src, indices, dst }) {
+      const pipe = await getPipeline("core", "thrust_ops", "scatter_f32");
+      const u = makeUniform(new Uint32Array([n, 0, 0, 0]));
+      const bg = device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 1, resource: { buffer: src } },
+          { binding: 2, resource: { buffer: indices } },
+          { binding: 4, resource: { buffer: dst } },
+        ],
+      });
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(n / 256)); pass.end();
+      return u;
+    },
   };
 
   function assertWorkgroupStorage(fnName, requiredBytes) {
@@ -751,7 +988,9 @@ export function createWgNum(device, options = {}) {
     }
   }
 
-  return {
+  const maxSmem = device.limits?.maxComputeWorkgroupStorageSize ?? 32768;
+
+  const wg = {
     device,
     getSource,
     getModule,
@@ -1063,9 +1302,32 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodeTrsmRltDiag(encoder, { M, nb, L, B, XPanel, ldL, ldB, offL = 0, offB = 0, alpha = 1.0 }) {
-        assertWorkgroupStorage("encodeTrsmRltDiag", 24704);
         if (!Number.isInteger(nb) || nb < 1 || nb > 64) {
           throw new RangeError(`encodeTrsmRltDiag: nb must be in 1..64 (got ${nb})`);
+        }
+        if (maxSmem < 24704) {
+          if (nb > 32) {
+            throw new RangeError(`encodeTrsmRltDiag: nb=${nb} > 32 requires 24,704 B workgroup storage (device allows ${maxSmem} B); use nb <= 32 on 16 KiB devices`);
+          }
+          const pipe = await getPipeline("solver", "solver_extended", "strsm_rlt_diag_32");
+          const ab = new ArrayBuffer(32), dv = new DataView(ab);
+          dv.setUint32(0, M, true); dv.setUint32(4, nb, true);
+          dv.setUint32(8, ldL, true); dv.setUint32(12, ldB, true);
+          dv.setUint32(16, offL, true); dv.setUint32(20, offB, true);
+          dv.setFloat32(24, alpha, true); dv.setUint32(28, 0, true);
+          const u = makeUniform(new Uint8Array(ab));
+          const bg = device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: L } },
+              { binding: 4, resource: { buffer: B } }, { binding: 5, resource: { buffer: XPanel } },
+            ],
+          });
+          const pass = encoder.beginComputePass();
+          pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+          pass.dispatchWorkgroups(Math.ceil(M / 32));
+          pass.end();
+          return u;
         }
         const pipe = await getPipeline("blas", "strsm_rlt_diag");
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
@@ -1086,6 +1348,215 @@ export function createWgNum(device, options = {}) {
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg);
         pass.dispatchWorkgroups(Math.ceil(M / 32));
+        pass.end();
+        return u;
+      },
+
+      _packBlasExt({ M = 0, N = 0, K = 0, ldA = 0, ldB = 0, ldC = 0, flags = 0, alphaRe = 1.0, alphaIm = 0.0, betaRe = 0.0, betaIm = 0.0 }) {
+        const ab = new ArrayBuffer(48), dv = new DataView(ab);
+        dv.setUint32(0, M, true); dv.setUint32(4, N, true); dv.setUint32(8, K, true);
+        dv.setUint32(12, ldA, true); dv.setUint32(16, ldB, true); dv.setUint32(20, ldC, true);
+        dv.setUint32(24, flags >>> 0, true); dv.setUint32(28, 0, true);
+        dv.setFloat32(32, alphaRe, true); dv.setFloat32(36, alphaIm, true);
+        dv.setFloat32(40, betaRe, true); dv.setFloat32(44, betaIm, true);
+        return makeUniform(new Uint8Array(ab));
+      },
+
+      async encodeSwap(encoder, { n, X, Y }) {
+        const pipe = await getPipeline("blas", "blas_extended", "swap_f32");
+        const u = this._packBlasExt({ M: n });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: X } },
+            { binding: 2, resource: { buffer: Y } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.min(32768, Math.ceil(n / 256)));
+        pass.end();
+        return u;
+      },
+
+      async encodeRot(encoder, { n, X, Y, c, s }) {
+        const pipe = await getPipeline("blas", "blas_extended", "rot_f32");
+        const u = this._packBlasExt({ M: n, alphaRe: c, alphaIm: s });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: X } },
+            { binding: 2, resource: { buffer: Y } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.min(32768, Math.ceil(n / 256)));
+        pass.end();
+        return u;
+      },
+
+      async encodeIaminPass1(encoder, { n, x, minVals, minIdx, numWorkgroups }) {
+        const wgs = numWorkgroups ?? Math.min(256, Math.max(1, Math.ceil(n / 256)));
+        const pipe = await getPipeline("blas", "blas_extended", "iamin_pass1");
+        const u = this._packBlasExt({ M: n });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: x } },
+            { binding: 3, resource: { buffer: minVals } },
+            { binding: 4, resource: { buffer: minIdx } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wgs); pass.end();
+        u.numWorkgroups = wgs;
+        return u;
+      },
+
+      async encodeSymv(encoder, { N, A, x, y, upper = false, alpha = 1.0, beta = 0.0, ldA = N }) {
+        const pipe = await getPipeline("blas", "blas_extended", "symv_lower");
+        const u = this._packBlasExt({ N, ldA, flags: upper ? 2 : 0, alphaRe: alpha, betaRe: beta });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: x } }, { binding: 3, resource: { buffer: y } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(N / 8)); pass.end();
+        return u;
+      },
+
+      async encodeTrmv(encoder, { N, A, x, y, upper = false, trans = false, unitDiag = false, ldA = N }) {
+        const pipe = await getPipeline("blas", "blas_extended", "trmv_general");
+        const flags = (upper ? 2 : 0) | (trans ? 4 : 0) | (unitDiag ? 8 : 0);
+        const u = this._packBlasExt({ N, ldA, flags });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: x } }, { binding: 3, resource: { buffer: y } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(N / 8)); pass.end();
+        return u;
+      },
+
+      async encodeTrsv(encoder, { N, A, b, x, upper = false, trans = false, unitDiag = false, ldA = N }) {
+        const pipe = await getPipeline("blas", "blas_extended", "trsv_general");
+        const flags = (upper ? 2 : 0) | (trans ? 4 : 0) | (unitDiag ? 8 : 0);
+        const u = this._packBlasExt({ N, ldA, flags });
+        const cleanup = [u];
+        let bBuf = b;
+        if (b === x) {
+          bBuf = device.createBuffer({ size: Math.max(16, N * 4), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+          encoder.copyBufferToBuffer(b, 0, bBuf, 0, N * 4);
+          cleanup.push(bBuf);
+        }
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: bBuf } }, { binding: 3, resource: { buffer: x } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(1); pass.end();
+        return makeCompositeHandle(cleanup);
+      },
+
+      /** General STRSM supporting ALL 8 side(left/right) x uplo(lower/upper) x trans(false/true) x diag(non-unit/unit) modes! */
+      async encodeTrsm(encoder, { M, N, A, B, C = B, side = "left", upper = false, trans = false, unitDiag = false, alpha = 1.0, ldA, ldB = N, ldC = N }) {
+        const right = side === "right" || side === "R";
+        const effLdA = ldA ?? (right ? N : M);
+        const flags = (right ? 1 : 0) | (upper ? 2 : 0) | (trans ? 4 : 0) | (unitDiag ? 8 : 0);
+        const pipe = await getPipeline("blas", "blas_extended", "trsm_general");
+        const u = this._packBlasExt({ M, N, ldA: effLdA, ldB, ldC, flags, alphaRe: alpha });
+        const cleanup = [u];
+        let bBuf = B;
+        if (B === C) {
+          const bytes = Math.max(16, M * ldB * 4);
+          bBuf = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+          encoder.copyBufferToBuffer(B, 0, bBuf, 0, bytes);
+          cleanup.push(bBuf);
+        }
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: bBuf } }, { binding: 3, resource: { buffer: C } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil((right ? M : N) / 256));
+        pass.end();
+        return makeCompositeHandle(cleanup);
+      },
+
+      async encodeSymm(encoder, { M, N, A, B, C, side = "left", upper = false, alpha = 1.0, beta = 0.0, ldA, ldB = N, ldC = N }) {
+        const right = side === "right" || side === "R";
+        const effLdA = ldA ?? (right ? N : M);
+        const flags = (right ? 1 : 0) | (upper ? 2 : 0);
+        const pipe = await getPipeline("blas", "blas_extended", "symm_lower");
+        const u = this._packBlasExt({ M, N, ldA: effLdA, ldB, ldC, flags, alphaRe: alpha, betaRe: beta });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: B } }, { binding: 3, resource: { buffer: C } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(N / 16), Math.ceil(M / 16));
+        pass.end();
+        return u;
+      },
+
+      async encodeTrmm(encoder, { M, N, A, B, C, side = "left", upper = false, trans = false, unitDiag = false, alpha = 1.0, ldA, ldB = N, ldC = N }) {
+        const right = side === "right" || side === "R";
+        const effLdA = ldA ?? (right ? N : M);
+        const flags = (right ? 1 : 0) | (upper ? 2 : 0) | (trans ? 4 : 0) | (unitDiag ? 8 : 0);
+        const pipe = await getPipeline("blas", "blas_extended", "trmm_general");
+        const u = this._packBlasExt({ M, N, ldA: effLdA, ldB, ldC, flags, alphaRe: alpha });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: B } }, { binding: 3, resource: { buffer: C } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(N / 16), Math.ceil(M / 16));
+        pass.end();
+        return u;
+      },
+
+      /** Complex FP32 GEMM (`CGEMM`): C = alpha * op(A) * op(B) + beta * C (interleaved [re, im] f32). */
+      async encodeCgemm(encoder, { M, N, K, A, B, C, transA = false, transB = false, conjA = false, conjB = false, alphaRe = 1.0, alphaIm = 0.0, betaRe = 0.0, betaIm = 0.0, ldA, ldB, ldC = N }) {
+        const effLdA = ldA ?? (transA ? M : K);
+        const effLdB = ldB ?? (transB ? K : N);
+        const flags = (transA ? 4 : 0) | (transB ? 16 : 0) | (conjA ? 32 : 0) | (conjB ? 64 : 0);
+        const pipe = await getPipeline("blas", "blas_extended", "cgemm_general");
+        const u = this._packBlasExt({ M, N, K, ldA: effLdA, ldB: effLdB, ldC, flags, alphaRe, alphaIm, betaRe, betaIm });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: B } }, { binding: 3, resource: { buffer: C } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(N / 16), Math.ceil(M / 16));
         pass.end();
         return u;
       },
@@ -1145,7 +1616,24 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodeGesvdjBatched16(encoder, { batch, A, U, S, V, sweeps = 7 }) {
-        assertWorkgroupStorage("encodeGesvdjBatched16", 18496);
+        if (maxSmem < 18496) {
+          // 16 KiB baseline portable path: 4 matrices/WG (9.1 KB SMEM, identical numerics!)
+          const pipe = await getPipeline("solver", "solver_extended", "gesvdj_batched_16_16k");
+          const u = makeUniform(new Uint32Array([batch, sweeps, 0, 0, 0, 0, 0, 0]));
+          const bg = device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+              { binding: 4, resource: { buffer: U } }, { binding: 5, resource: { buffer: S } },
+              { binding: 6, resource: { buffer: V } },
+            ],
+          });
+          const pass = encoder.beginComputePass();
+          pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+          pass.dispatchWorkgroups(Math.ceil(batch / 4));
+          pass.end();
+          return u;
+        }
         const pipe = await getPipeline("solver", "gesvdj_batched_16");
         const u = makeUniform(new Uint32Array([batch, sweeps, 0, 0]));
         const bg = device.createBindGroup({
@@ -1199,8 +1687,24 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodePotrfDiag64(encoder, { nb, ldA, offA = 0, stepJ = 0, A, LDiag, info }) {
-        assertWorkgroupStorage("encodePotrfDiag64", 16656);
         if (!Number.isInteger(nb) || nb < 1 || nb > 64) throw new RangeError(`encodePotrfDiag64: nb must be in 1..64`);
+        if (maxSmem < 16656) {
+          if (nb > 32) {
+            throw new RangeError(`encodePotrfDiag64: nb=${nb} > 32 requires 16,656 B workgroup storage (device allows ${maxSmem} B); use nb <= 32 on 16 KiB devices`);
+          }
+          const pipe = await getPipeline("solver", "solver_extended", "potrf_diag_32");
+          const u = makeUniform(new Uint32Array([nb, ldA, offA, stepJ, 0, 0, 0, 0]));
+          const bg = device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: u } }, { binding: 4, resource: { buffer: A } },
+              { binding: 5, resource: { buffer: LDiag } }, { binding: 7, resource: { buffer: info } },
+            ],
+          });
+          const pass = encoder.beginComputePass();
+          pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(1); pass.end();
+          return u;
+        }
         const pipe = await getPipeline("solver", "potrf_diag_64");
         const u = makeUniform(new Uint32Array([nb, ldA, offA, stepJ]));
         const bg = device.createBindGroup({
@@ -1248,8 +1752,24 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodeStrsmLlnUnit64(encoder, { nb, rem, ldA, offA = 0, LDiag, A, UPanel }) {
-        assertWorkgroupStorage("encodeStrsmLlnUnit64", 24832);
         if (!Number.isInteger(nb) || nb < 1 || nb > 64) throw new RangeError(`encodeStrsmLlnUnit64: nb must be in 1..64`);
+        if (maxSmem < 24832) {
+          if (nb > 32) {
+            throw new RangeError(`encodeStrsmLlnUnit64: nb=${nb} > 32 requires 24,832 B workgroup storage (device allows ${maxSmem} B); use nb <= 32 on 16 KiB devices`);
+          }
+          const pipe = await getPipeline("solver", "solver_extended", "strsm_lln_unit_32");
+          const u = makeUniform(new Uint32Array([nb, rem, ldA, offA, 0, 0, 0, 0]));
+          const bg = device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: LDiag } },
+              { binding: 4, resource: { buffer: A } }, { binding: 5, resource: { buffer: UPanel } },
+            ],
+          });
+          const pass = encoder.beginComputePass();
+          pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(rem / 32)); pass.end();
+          return u;
+        }
         const pipe = await getPipeline("solver", "strsm_lln_unit_64");
         const u = makeUniform(new Uint32Array([nb, rem, ldA, offA]));
         const bg = device.createBindGroup({
@@ -1282,7 +1802,6 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodeQrApplyTw(encoder, { rows, rem, ldA, offA = 0, VPanel, TMat, A, WPanel }) {
-        assertWorkgroupStorage("encodeQrApplyTw", 16768);
         const pipe = await getPipeline("solver", "qr_apply_tw");
         const u = makeUniform(new Uint32Array([rows, rem, ldA, offA]));
         const bg = device.createBindGroup({
@@ -1386,17 +1905,422 @@ export function createWgNum(device, options = {}) {
         });
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(1); pass.end();
-        function assertWorkgroupStorage(fnName, requiredBytes) {
-    const lim = device.limits?.maxComputeWorkgroupStorageSize;
-    if (typeof lim === "number" && lim < requiredBytes) {
-      throw new RangeError(
-        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
-        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
-      );
-    }
-  }
+        return { destroy() {} };
+      },
 
-  return { destroy() {} };
+      /** Bunch-Kaufman symmetric indefinite factorization P A P^T = L * D * L^T (n <= 32, 1x1 + 2x2 pivots!). */
+      async encodeLdlt32(encoder, { n, A, L, D, piv, ldA = n }) {
+        if (!Number.isInteger(n) || n < 1 || n > 32) throw new RangeError(`encodeLdlt32: n must be in 1..32 (got ${n})`);
+        const pipe = await getPipeline("solver", "solver_extended", "sytrf_ldlt_32");
+        const u = makeUniform(new Uint32Array([n, ldA, 0, 0, 0, 0, 0, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 4, resource: { buffer: L } }, { binding: 5, resource: { buffer: D } },
+            { binding: 7, resource: { buffer: piv } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(1); pass.end();
+        return u;
+      },
+
+      /** Solve A * X = B using symmetric indefinite LDL^T factors from `encodeLdlt32`. */
+      async encodeLdltSolve32(encoder, { n, nrhs = 1, L, D, piv, B, X, ldB = nrhs, ldX = nrhs }) {
+        if (!Number.isInteger(n) || n < 1 || n > 32) throw new RangeError(`encodeLdltSolve32: n must be in 1..32 (got ${n})`);
+        const pipe = await getPipeline("solver", "solver_extended", "ldlt_solve_32");
+        const u = makeUniform(new Uint32Array([n, nrhs, ldB, ldX, 0, 0, 0, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: L } },
+            { binding: 2, resource: { buffer: D } }, { binding: 3, resource: { buffer: B } },
+            { binding: 4, resource: { buffer: X } }, { binding: 8, resource: { buffer: piv } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nrhs / 32)); pass.end();
+        return u;
+      },
+
+      /** Compute exact extended-precision df64 residual R = B - A * X (with auto-canary Dekker fallback). */
+      async encodeRefineResidualDf64(encoder, { M, N, nrhs = 1, A, X, B, R, ldA = N, ldX = nrhs, ldB = nrhs, useFma }) {
+        const effectiveFma = await resolveUseFma(useFma);
+        const pipe = await getPipeline("solver", "solver_extended", "refine_residual_df64");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, M, true); dv.setUint32(4, N, true); dv.setUint32(8, nrhs, true);
+        dv.setUint32(12, ldA, true); dv.setUint32(16, ldX, true); dv.setUint32(20, ldB, true);
+        dv.setFloat32(24, 0.0, true); dv.setUint32(28, effectiveFma ? 1 : 0, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: X } }, { binding: 3, resource: { buffer: B } },
+            { binding: 4, resource: { buffer: R } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil((M * nrhs) / 256));
+        pass.end();
+        return u;
+      },
+
+      /** Turnkey blocked Cholesky factorization A = L * L^T (in-place lower triangle of A, 16 KiB device safe!). */
+      async encodeBlockedPotrf(encoder, { N, A, info, ldA = N }) {
+        if (!Number.isInteger(N) || N < 1) throw new RangeError(`encodeBlockedPotrf: N must be positive (got ${N})`);
+        const blockSz = (maxSmem >= 24704 && (N & 3) === 0 && (ldA & 3) === 0) ? 64 : 32;
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const LDiag = device.createBuffer({ size: Math.max(16, blockSz * blockSz * 4), usage: S });
+        const XPanel = device.createBuffer({ size: Math.max(16, N * blockSz * 4), usage: S });
+        const cleanup = [LDiag, XPanel];
+        if (typeof encoder.clearBuffer === "function") encoder.clearBuffer(info, 0, 4);
+
+        for (let j = 0; j < N; j += blockSz) {
+          const nb = Math.min(blockSz, N - j);
+          cleanup.push(await this.encodePotrfDiag64(encoder, { nb, ldA, offA: j * ldA + j, stepJ: j, A, LDiag, info }));
+          const rem = N - j - nb;
+          if (rem > 0) {
+            cleanup.push(await wg.blas.encodeTrsmRltDiag(encoder, {
+              M: rem, nb, L: LDiag, B: A, XPanel, ldL: nb, ldB: ldA, offL: 0, offB: (j + nb) * ldA + j, alpha: 1.0,
+            }));
+            if ((nb & 3) === 0 && (ldA & 3) === 0 && (rem & 3) === 0 && (((j + nb) * ldA + (j + nb)) & 3) === 0) {
+              cleanup.push(await wg.blas.encodeSyrkLower(encoder, {
+                N: rem, K: nb, A: XPanel, C: A, alpha: -1.0, beta: 1.0, ldA: nb, ldC: ldA, offA: 0, offC: (j + nb) * ldA + (j + nb),
+              }));
+            } else {
+              const trail = device.createBuffer({ size: Math.max(16, rem * rem * 4), usage: S });
+              cleanup.push(trail);
+              for (let r = 0; r < rem; r++) {
+                encoder.copyBufferToBuffer(A, ((j + nb + r) * ldA + (j + nb)) * 4, trail, r * rem * 4, rem * 4);
+              }
+              cleanup.push(await encodeBatchedSgemmInternal(encoder, {
+                batch: 1, M: rem, N: rem, K: nb, A: XPanel, B: XPanel, C: trail, transA: false, transB: true, alpha: -1.0, beta: 1.0,
+              }));
+              for (let r = 0; r < rem; r++) {
+                encoder.copyBufferToBuffer(trail, r * rem * 4, A, ((j + nb + r) * ldA + (j + nb)) * 4, (r + 1) * 4);
+              }
+            }
+          }
+        }
+        return makeCompositeHandle(cleanup);
+      },
+
+      /** Turnkey blocked LU factorization with partial pivoting P * A = L * U (in-place A, 16 KiB device safe!). */
+      async encodeBlockedGetrf(encoder, { N, A, ipiv, info, ldA = N }) {
+        if (!Number.isInteger(N) || N < 1) throw new RangeError(`encodeBlockedGetrf: N must be positive (got ${N})`);
+        const blockSz = (maxSmem >= 24832 && (N & 3) === 0 && (ldA & 3) === 0) ? 64 : 32;
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const LDiag = device.createBuffer({ size: Math.max(16, blockSz * blockSz * 4), usage: S });
+        const LPanel = device.createBuffer({ size: Math.max(16, N * blockSz * 4), usage: S });
+        const UPanel = device.createBuffer({ size: Math.max(16, blockSz * N * 4), usage: S });
+        const cleanup = [LDiag, LPanel, UPanel];
+        if (typeof encoder.clearBuffer === "function") encoder.clearBuffer(info, 0, 4);
+
+        for (let j = 0; j < N; j += blockSz) {
+          const nb = Math.min(blockSz, N - j);
+          cleanup.push(await this.encodeGetrfPanel64(encoder, { N, j, nb, ldA, A, ipiv, LDiag, LPanel, info }));
+          cleanup.push(await this.encodeLaswpRows(encoder, { N, ldA, j, nb, ipiv, A }));
+          const rem = N - j - nb;
+          if (rem > 0) {
+            cleanup.push(await this.encodeStrsmLlnUnit64(encoder, { nb, rem, ldA, offA: j * ldA + (j + nb), LDiag, A, UPanel }));
+            if ((rem & 3) === 0 && (nb & 3) === 0 && (ldA & 3) === 0 && (((j + nb) * ldA + (j + nb)) & 3) === 0) {
+              cleanup.push(await wg.blas.encodeSgemm(encoder, {
+                M: rem, N: rem, K: nb, A: LPanel, B: UPanel, C: A,
+                alpha: -1.0, beta: 1.0, ldA: nb, ldB: rem, ldC: ldA, offA: 0, offB: 0, offC: (j + nb) * ldA + (j + nb),
+              }));
+            } else {
+              const trail = device.createBuffer({ size: Math.max(16, rem * rem * 4), usage: S });
+              cleanup.push(trail);
+              for (let r = 0; r < rem; r++) {
+                encoder.copyBufferToBuffer(A, ((j + nb + r) * ldA + (j + nb)) * 4, trail, r * rem * 4, rem * 4);
+              }
+              cleanup.push(await encodeBatchedSgemmInternal(encoder, {
+                batch: 1, M: rem, N: rem, K: nb, A: LPanel, B: UPanel, C: trail, alpha: -1.0, beta: 1.0,
+              }));
+              for (let r = 0; r < rem; r++) {
+                encoder.copyBufferToBuffer(trail, r * rem * 4, A, ((j + nb + r) * ldA + (j + nb)) * 4, rem * 4);
+              }
+            }
+          }
+        }
+        return makeCompositeHandle(cleanup);
+      },
+
+      /** Turnkey blocked Householder QR factorization A = Q * R (in-place R + reflectors in A, tau in tauOut). */
+      async encodeBlockedGeqrf(encoder, { M, N, A, tauOut, ldA = N }) {
+        if (!Number.isInteger(M) || !Number.isInteger(N) || M < N || N < 1) {
+          throw new RangeError(`encodeBlockedGeqrf: requires M >= N >= 1 (got ${M}x${N})`);
+        }
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const VPanel = device.createBuffer({ size: Math.max(16, M * 32 * 4), usage: S });
+        const TMat = device.createBuffer({ size: 32 * 32 * 4, usage: S });
+        const WPanel = device.createBuffer({ size: Math.max(16, 32 * N * 4), usage: S });
+        const cleanup = [VPanel, TMat, WPanel];
+
+        for (let j = 0; j < N; j += 32) {
+          const nb = Math.min(32, N - j);
+          const rows = M - j;
+          cleanup.push(await this.encodeGeqrfPanel32(encoder, { M, j, nb, ldA, A, VPanel, TMat, tauOut }));
+          const rem = N - j - nb;
+          if (rem > 0) {
+            cleanup.push(await this.encodeQrApplyTw(encoder, { rows, rem, ldA, offA: j * ldA + (j + nb), VPanel, TMat, A, WPanel }));
+            if ((rem & 3) === 0 && (ldA & 3) === 0 && ((j * ldA + (j + nb)) & 3) === 0) {
+              cleanup.push(await wg.blas.encodeSgemm(encoder, {
+                M: rows, N: rem, K: nb, A: VPanel, B: WPanel, C: A,
+                alpha: -1.0, beta: 1.0, ldA: nb, ldB: rem, ldC: ldA, offA: 0, offB: 0, offC: j * ldA + (j + nb),
+              }));
+            } else {
+              const trail = device.createBuffer({ size: Math.max(16, rows * rem * 4), usage: S });
+              cleanup.push(trail);
+              for (let r = 0; r < rows; r++) {
+                encoder.copyBufferToBuffer(A, ((j + r) * ldA + (j + nb)) * 4, trail, r * rem * 4, rem * 4);
+              }
+              cleanup.push(await encodeBatchedSgemmInternal(encoder, {
+                batch: 1, M: rows, N: rem, K: nb, A: VPanel, B: WPanel, C: trail, alpha: -1.0, beta: 1.0,
+              }));
+              for (let r = 0; r < rows; r++) {
+                encoder.copyBufferToBuffer(trail, r * rem * 4, A, ((j + r) * ldA + (j + nb)) * 4, rem * 4);
+              }
+            }
+          }
+        }
+        return makeCompositeHandle(cleanup);
+      },
+
+      /** Turnkey SPD linear solver A * X = B via Blocked Cholesky + TRSM + optional df64 Iterative Refinement! */
+      async solveCholesky({ N, A, B, X, nrhs = 1, refineIters = 0, useFma }) {
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const AWork = device.createBuffer({ size: Math.max(16, N * N * 4), usage: S });
+        const YBuf = device.createBuffer({ size: Math.max(16, N * nrhs * 4), usage: S });
+        const infoBuf = device.createBuffer({ size: 16, usage: S });
+        const rdInfo = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const RBuf = refineIters > 0 ? device.createBuffer({ size: Math.max(16, N * nrhs * 4), usage: S }) : null;
+        const dXBuf = refineIters > 0 ? device.createBuffer({ size: Math.max(16, N * nrhs * 4), usage: S }) : null;
+        const handles = [];
+        try {
+          const enc = device.createCommandEncoder({ label: "wgnum:solveCholesky" });
+          enc.copyBufferToBuffer(A, 0, AWork, 0, N * N * 4);
+          handles.push(await this.encodeBlockedPotrf(enc, { N, A: AWork, info: infoBuf }));
+          handles.push(await wg.blas.encodeTrsm(enc, { M: N, N: nrhs, A: AWork, B, C: YBuf, side: "left", upper: false, trans: false }));
+          handles.push(await wg.blas.encodeTrsm(enc, { M: N, N: nrhs, A: AWork, B: YBuf, C: X, side: "left", upper: false, trans: true }));
+
+          for (let it = 0; it < refineIters; it++) {
+            handles.push(await this.encodeRefineResidualDf64(enc, { M: N, N, nrhs, A, X, B, R: RBuf, useFma }));
+            handles.push(await wg.blas.encodeTrsm(enc, { M: N, N: nrhs, A: AWork, B: RBuf, C: YBuf, side: "left", upper: false, trans: false }));
+            handles.push(await wg.blas.encodeTrsm(enc, { M: N, N: nrhs, A: AWork, B: YBuf, C: dXBuf, side: "left", upper: false, trans: true }));
+            handles.push(await wg.tensor.encodeElementwise(enc, {
+              shape: [N * nrhs], strA: [1], strB: [1], A: X, B: dXBuf, D: YBuf, op: 0, alpha: 1.0, beta: 1.0,
+            }));
+            enc.copyBufferToBuffer(YBuf, 0, X, 0, N * nrhs * 4);
+          }
+          enc.copyBufferToBuffer(infoBuf, 0, rdInfo, 0, 16);
+          device.queue.submit([enc.finish()]);
+          await rdInfo.mapAsync(GPUMapMode.READ);
+          const info = new Uint32Array(rdInfo.getMappedRange().slice(0))[0];
+          rdInfo.unmap();
+          return { info };
+        } finally {
+          for (const h of handles) h?.destroy?.();
+          [AWork, YBuf, infoBuf, rdInfo, RBuf, dXBuf].forEach((b) => b?.destroy?.());
+        }
+      },
+
+      /** Turnkey general non-symmetric linear solver A * X = B via Blocked LU + Partial Pivoting + TRSM + optional df64 Iterative Refinement! */
+      async solveLu({ N, A, B, X, nrhs = 1, refineIters = 0, useFma }) {
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const AWork = device.createBuffer({ size: Math.max(16, N * N * 4), usage: S });
+        const PBuf = device.createBuffer({ size: Math.max(16, N * nrhs * 4), usage: S });
+        const YBuf = device.createBuffer({ size: Math.max(16, N * nrhs * 4), usage: S });
+        const ipivBuf = device.createBuffer({ size: Math.max(16, N * 4), usage: S });
+        const infoBuf = device.createBuffer({ size: 16, usage: S });
+        const rdInfo = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const rdIpiv = device.createBuffer({ size: Math.max(16, N * 4), usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const RBuf = refineIters > 0 ? device.createBuffer({ size: Math.max(16, N * nrhs * 4), usage: S }) : null;
+        const dXBuf = refineIters > 0 ? device.createBuffer({ size: Math.max(16, N * nrhs * 4), usage: S }) : null;
+        const handles = [];
+        try {
+          const enc = device.createCommandEncoder({ label: "wgnum:solveLu" });
+          enc.copyBufferToBuffer(A, 0, AWork, 0, N * N * 4);
+          handles.push(await this.encodeBlockedGetrf(enc, { N, A: AWork, ipiv: ipivBuf, info: infoBuf }));
+          enc.copyBufferToBuffer(infoBuf, 0, rdInfo, 0, 16);
+          enc.copyBufferToBuffer(ipivBuf, 0, rdIpiv, 0, N * 4);
+          device.queue.submit([enc.finish()]);
+
+          await Promise.all([rdInfo.mapAsync(GPUMapMode.READ), rdIpiv.mapAsync(GPUMapMode.READ)]);
+          const info = new Uint32Array(rdInfo.getMappedRange().slice(0))[0];
+          const ipiv = new Uint32Array(rdIpiv.getMappedRange().slice(0));
+          rdInfo.unmap(); rdIpiv.unmap();
+
+          const perm = new Uint32Array(N);
+          for (let i = 0; i < N; i++) perm[i] = i;
+          for (let i = 0; i < N; i++) {
+            const p = ipiv[i];
+            if (p !== i && p < N) { const t = perm[i]; perm[i] = perm[p]; perm[p] = t; }
+          }
+          const idxFlat = new Uint32Array(N * nrhs);
+          for (let r = 0; r < N; r++) {
+            for (let c = 0; c < nrhs; c++) idxFlat[r * nrhs + c] = perm[r] * nrhs + c;
+          }
+          const idxBuf = device.createBuffer({ size: Math.max(16, idxFlat.byteLength), usage: S });
+          device.queue.writeBuffer(idxBuf, 0, idxFlat);
+
+          try {
+            const enc2 = device.createCommandEncoder({ label: "wgnum:solveLu_trisolve" });
+            handles.push(await wg.core.encodeGatherF32(enc2, { n: N * nrhs, src: B, indices: idxBuf, dst: PBuf }));
+            handles.push(await wg.blas.encodeTrsm(enc2, { M: N, N: nrhs, A: AWork, B: PBuf, C: YBuf, side: "left", upper: false, trans: false, unitDiag: true }));
+            handles.push(await wg.blas.encodeTrsm(enc2, { M: N, N: nrhs, A: AWork, B: YBuf, C: X, side: "left", upper: true, trans: false, unitDiag: false }));
+
+            for (let it = 0; it < refineIters; it++) {
+              handles.push(await this.encodeRefineResidualDf64(enc2, { M: N, N, nrhs, A, X, B, R: RBuf, useFma }));
+              handles.push(await wg.core.encodeGatherF32(enc2, { n: N * nrhs, src: RBuf, indices: idxBuf, dst: PBuf }));
+              handles.push(await wg.blas.encodeTrsm(enc2, { M: N, N: nrhs, A: AWork, B: PBuf, C: YBuf, side: "left", upper: false, trans: false, unitDiag: true }));
+              handles.push(await wg.blas.encodeTrsm(enc2, { M: N, N: nrhs, A: AWork, B: YBuf, C: dXBuf, side: "left", upper: true, trans: false, unitDiag: false }));
+              handles.push(await wg.tensor.encodeElementwise(enc2, {
+                shape: [N * nrhs], strA: [1], strB: [1], A: X, B: dXBuf, D: YBuf, op: 0, alpha: 1.0, beta: 1.0,
+              }));
+              enc2.copyBufferToBuffer(YBuf, 0, X, 0, N * nrhs * 4);
+            }
+            device.queue.submit([enc2.finish()]);
+            await device.queue.onSubmittedWorkDone();
+            return { info };
+          } finally {
+            idxBuf.destroy();
+          }
+        } finally {
+          for (const h of handles) h?.destroy?.();
+          [AWork, PBuf, YBuf, ipivBuf, infoBuf, rdInfo, rdIpiv, RBuf, dXBuf].forEach((b) => b?.destroy?.());
+        }
+      },
+
+      /** Thin rectangular SVD A (M x N) = U (M x N) * diag(S[N]) * V^T (N x N) for M >= N, N <= 32! */
+      async encodeSvdRectThin(encoder, { M, N, A, U, S, V, sweeps = 10 }) {
+        if (!Number.isInteger(M) || !Number.isInteger(N) || N < 1 || N > 32 || M < N) {
+          throw new RangeError(`encodeSvdRectThin: requires M >= N and N in 1..32 (got ${M}x${N})`);
+        }
+        const SB = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const Q32 = device.createBuffer({ size: Math.max(16, M * 32 * 4), usage: SB });
+        const R32 = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const Ur32 = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const S32 = device.createBuffer({ size: 32 * 4, usage: SB });
+        const V32 = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const U32 = N === 32 ? U : device.createBuffer({ size: Math.max(16, M * 32 * 4), usage: SB });
+        const cleanup = [Q32, R32, Ur32, S32, V32];
+        if (N !== 32) cleanup.push(U32);
+
+        if (typeof encoder.clearBuffer === "function") {
+          encoder.clearBuffer(Q32, 0, M * 32 * 4);
+          encoder.clearBuffer(R32, 0, 32 * 32 * 4);
+        }
+        if (N === 32) {
+          encoder.copyBufferToBuffer(A, 0, Q32, 0, M * 32 * 4);
+        } else {
+          for (let r = 0; r < M; r++) {
+            encoder.copyBufferToBuffer(A, r * N * 4, Q32, r * 32 * 4, N * 4);
+          }
+        }
+        cleanup.push(await this.encodeTsOrthQr32(encoder, { M, P: N, Q: Q32, R: R32 }));
+        cleanup.push(await this.encodeGesvdj32(encoder, { A: R32, U: Ur32, S: S32, V: V32, sweeps }));
+        cleanup.push(await this.encodeTsLift32(encoder, { M, Q: Q32, W: Ur32, out: U32 }));
+
+        encoder.copyBufferToBuffer(S32, 0, S, 0, N * 4);
+        if (N === 32) {
+          encoder.copyBufferToBuffer(V32, 0, V, 0, 32 * 32 * 4);
+        } else {
+          for (let r = 0; r < M; r++) encoder.copyBufferToBuffer(U32, r * 32 * 4, U, r * N * 4, N * 4);
+          for (let r = 0; r < N; r++) encoder.copyBufferToBuffer(V32, r * 32 * 4, V, r * N * 4, N * 4);
+        }
+        return makeCompositeHandle(cleanup);
+      },
+
+      /** Turnkey randomized Top-K symmetric eigensolver (Rayleigh-Ritz subspace iteration, K <= 32). */
+      async solveSyevTopK({ N, A, V, W, k = 16, powerIters = 2, sweeps = 10, seed = 42n }) {
+        if (!Number.isInteger(k) || k < 1 || k > 32 || N < 32) {
+          throw new RangeError(`solveSyevTopK: requires N >= 32 and k in 1..32 (got N=${N}, k=${k})`);
+        }
+        const SB = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const Q = device.createBuffer({ size: N * 32 * 4, usage: SB });
+        const Y = device.createBuffer({ size: N * 32 * 4, usage: SB });
+        const R = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const B = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const V32 = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const W32 = device.createBuffer({ size: 32 * 4, usage: SB });
+        const VFull = k === 32 ? V : device.createBuffer({ size: N * 32 * 4, usage: SB });
+        const handles = [];
+        try {
+          const enc = device.createCommandEncoder({ label: "wgnum:solveSyevTopK" });
+          handles.push(await wg.rand.encodePhiloxNormal(enc, { nVec4: (N * 32) >>> 2, output: Q, seed }));
+          handles.push(await this.encodeTsOrthQr32(enc, { M: N, P: 32, Q, R }));
+          for (let it = 0; it < powerIters; it++) {
+            handles.push(await this.encodeTsGemmNN32(enc, { M: N, K: N, A, Q, Y }));
+            enc.copyBufferToBuffer(Y, 0, Q, 0, N * 32 * 4);
+            handles.push(await this.encodeTsOrthQr32(enc, { M: N, P: 32, Q, R }));
+          }
+          handles.push(await this.encodeTsGemmNN32(enc, { M: N, K: N, A, Q, Y }));
+          handles.push(await this.encodeTsGram32(enc, { M: N, Q, Y, B }));
+          handles.push(await this.encodeSyevj32(enc, { A: B, V: V32, W: W32, sweeps, descending: true }));
+          handles.push(await this.encodeTsLift32(enc, { M: N, Q, W: V32, out: VFull }));
+          enc.copyBufferToBuffer(W32, 0, W, 0, k * 4);
+          if (k < 32) {
+            for (let r = 0; r < N; r++) enc.copyBufferToBuffer(VFull, r * 32 * 4, V, r * k * 4, k * 4);
+          }
+          device.queue.submit([enc.finish()]);
+          await device.queue.onSubmittedWorkDone();
+        } finally {
+          for (const h of handles) h?.destroy?.();
+          [Q, Y, R, B, V32, W32].forEach((b) => b.destroy());
+          if (k !== 32) VFull.destroy();
+        }
+      },
+
+      /** Turnkey randomized low-rank SVD (Halko-Martinsson-Tropp, rank <= 32, A is M x N). */
+      async solveSvdLowRank({ M, N, A, U, S, V, rank = 16, powerIters = 1, sweeps = 10, seed = 42n }) {
+        if (!Number.isInteger(rank) || rank < 1 || rank > 32 || M < 32 || N < 32) {
+          throw new RangeError(`solveSvdLowRank: requires M, N >= 32 and rank in 1..32 (got ${M}x${N}, rank=${rank})`);
+        }
+        const SB = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const Omega = device.createBuffer({ size: N * 32 * 4, usage: SB });
+        const Q = device.createBuffer({ size: M * 32 * 4, usage: SB });
+        const Z = device.createBuffer({ size: N * 32 * 4, usage: SB });
+        const R = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const B = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const Ub = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const Vb = device.createBuffer({ size: 32 * 32 * 4, usage: SB });
+        const S32 = device.createBuffer({ size: 32 * 4, usage: SB });
+        const U32 = rank === 32 ? U : device.createBuffer({ size: M * 32 * 4, usage: SB });
+        const V32 = rank === 32 ? V : device.createBuffer({ size: N * 32 * 4, usage: SB });
+        const handles = [];
+        try {
+          const enc = device.createCommandEncoder({ label: "wgnum:solveSvdLowRank" });
+          handles.push(await wg.rand.encodePhiloxNormal(enc, { nVec4: (N * 32) >>> 2, output: Omega, seed }));
+          handles.push(await this.encodeTsGemmNN32(enc, { M, K: N, A, Q: Omega, Y: Q }));
+          handles.push(await this.encodeTsOrthQr32(enc, { M, P: 32, Q, R }));
+          for (let it = 0; it < powerIters; it++) {
+            handles.push(await this.encodeTsGemmTN32(enc, { M, N, A, Q, Z }));
+            handles.push(await this.encodeTsOrthQr32(enc, { M: N, P: 32, Q: Z, R }));
+            handles.push(await this.encodeTsGemmNN32(enc, { M, K: N, A, Q: Z, Y: Q }));
+            handles.push(await this.encodeTsOrthQr32(enc, { M, P: 32, Q, R }));
+          }
+          handles.push(await this.encodeTsGemmTN32(enc, { M, N, A, Q, Z }));
+          handles.push(await this.encodeTsOrthQr32(enc, { M: N, P: 32, Q: Z, R }));
+          handles.push(await this.encodeTsTranspose32(enc, { input: R, output: B }));
+          handles.push(await this.encodeGesvdj32(enc, { A: B, U: Ub, S: S32, V: Vb, sweeps }));
+          handles.push(await this.encodeTsLift32(enc, { M, Q, W: Ub, out: U32 }));
+          handles.push(await this.encodeTsLift32(enc, { M: N, Q: Z, W: Vb, out: V32 }));
+          enc.copyBufferToBuffer(S32, 0, S, 0, rank * 4);
+          if (rank < 32) {
+            for (let r = 0; r < M; r++) enc.copyBufferToBuffer(U32, r * 32 * 4, U, r * rank * 4, rank * 4);
+            for (let r = 0; r < N; r++) enc.copyBufferToBuffer(V32, r * 32 * 4, V, r * rank * 4, rank * 4);
+          }
+          device.queue.submit([enc.finish()]);
+          await device.queue.onSubmittedWorkDone();
+        } finally {
+          for (const h of handles) h?.destroy?.();
+          [Omega, Q, Z, R, B, Ub, Vb, S32].forEach((b) => b.destroy());
+          if (rank !== 32) { U32.destroy(); V32.destroy(); }
+        }
       },
     },
 
@@ -1513,20 +2437,19 @@ export function createWgNum(device, options = {}) {
         return u;
       },
 
-      async encodeGtsvBatched64(encoder, { m, batch, dl, d, du, rhs, x }) {
+      async encodeGtsvBatched64(encoder, { m, batch, dl, d, du, rhs, x, info }) {
         if (!Number.isInteger(m) || m < 2 || m > 64) {
           throw new RangeError(`encodeGtsvBatched64: m must be in 2..64 (got ${m})`);
         }
-        const pipe = await getPipeline("sparse", "gtsv_batched_64");
+        const pipe = await getPipeline("sparse", "gtsv_batched_64", info ? "gtsv_batched_64_checked" : "main");
         const u = makeUniform(new Uint32Array([m, batch, 0, 0]));
-        const bg = device.createBindGroup({
-          layout: pipe.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: dl } },
-            { binding: 2, resource: { buffer: d } }, { binding: 3, resource: { buffer: du } },
-            { binding: 4, resource: { buffer: rhs } }, { binding: 5, resource: { buffer: x } },
-          ],
-        });
+        const entries = [
+          { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: dl } },
+          { binding: 2, resource: { buffer: d } }, { binding: 3, resource: { buffer: du } },
+          { binding: 4, resource: { buffer: rhs } }, { binding: 5, resource: { buffer: x } },
+        ];
+        if (info) entries.push({ binding: 6, resource: { buffer: info } });
+        const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg);
         pass.dispatchWorkgroups(Math.ceil(batch / 32));
@@ -1782,6 +2705,516 @@ export function createWgNum(device, options = {}) {
           [bufR, bufZ, bufP, bufAp, bufPart, bufState, bufNrm, rdState, rdNrm, rdBNrm, uPcg, uSpPos, uSpRes, uNrm].forEach((buf) => buf.destroy());
         }
       },
+
+      /** Deadlock-free topological level-set ILU(0) factorization step for general non-symmetric CSR. */
+      async encodeIlu0LevelStep(encoder, { levelStart, levelCount, levelRows, rowPtr, colIdx, diagPos, AVals, LUVals }) {
+        const pipe = await getPipeline("sparse", "sparse_extended", "ilu0_level_step");
+        const u = makeUniform(new Uint32Array([levelStart, levelCount, 0, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: levelRows } },
+            { binding: 2, resource: { buffer: rowPtr } }, { binding: 3, resource: { buffer: colIdx } },
+            { binding: 4, resource: { buffer: diagPos } }, { binding: 5, resource: { buffer: AVals } },
+            { binding: 8, resource: { buffer: LUVals } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(levelCount / 256));
+        pass.end();
+        return u;
+      },
+
+      /** Multi-RHS level-set sparse triangular solve (`SpSM`): L*X = B or U*X = B (row-major rows x nrhs). */
+      async encodeSpsmLevelStep(encoder, { levelStart, levelCount, nrhs, levelRows, rowPtr, colIdx, vals, B, X, upper = false, unitDiag = false }) {
+        const pipe = await getPipeline("sparse", "sparse_extended", upper ? "spsm_upper" : "spsm_lower");
+        const u = makeUniform(new Uint32Array([levelStart, levelCount, nrhs, unitDiag ? 1 : 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: levelRows } },
+            { binding: 2, resource: { buffer: rowPtr } }, { binding: 3, resource: { buffer: colIdx } },
+            { binding: 5, resource: { buffer: B } }, { binding: 6, resource: { buffer: vals } },
+            { binding: 8, resource: { buffer: X } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(levelCount / 8), Math.ceil(nrhs / 32));
+        pass.end();
+        return u;
+      },
+
+      /** Sorted COO row indices -> CSR `rowPtr[0..rows]` (race-free lower-bound binary search). */
+      async encodeCooToCsrPtr(encoder, { rows, nnz, sortedCooRows, rowPtrOut }) {
+        const pipe = await getPipeline("sparse", "sparse_extended", "coo_to_csr_ptr");
+        const u = makeUniform(new Uint32Array([rows, nnz, 0, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: sortedCooRows } },
+            { binding: 7, resource: { buffer: rowPtrOut } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil((rows + 1) / 256));
+        pass.end();
+        return u;
+      },
+
+      /** Turnkey 2-phase CSR x CSR Sparse Matrix-Matrix Multiply (SpGEMM): returns `{ rowPtrC, colIdxC, valsC, nnzC }`. */
+      async spgemmCsr({ rowsA, rowPtrA, colIdxA, valsA, rowPtrB, colIdxB, valsB }) {
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const pCnt = await getPipeline("sparse", "sparse_extended", "spgemm_count");
+        const pFill = await getPipeline("sparse", "sparse_extended", "spgemm_fill");
+        const countsBuf = device.createBuffer({ size: Math.max(16, (rowsA + 1) * 4), usage: S });
+        const rowPtrC = device.createBuffer({ size: Math.max(16, (rowsA + 1) * 4), usage: S });
+        const rdLast = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const uCnt = makeUniform(new Uint32Array([rowsA, 0, 0, 0]));
+        let hScan = null, packedPtr = null, uFill = null;
+        try {
+          const enc1 = device.createCommandEncoder({ label: "wgnum:spgemm_symbolic" });
+          if (typeof enc1.clearBuffer === "function") enc1.clearBuffer(countsBuf, 0, (rowsA + 1) * 4);
+          const bgCnt = device.createBindGroup({
+            layout: pCnt.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: uCnt } }, { binding: 1, resource: { buffer: rowPtrA } },
+              { binding: 2, resource: { buffer: colIdxA } }, { binding: 3, resource: { buffer: rowPtrB } },
+              { binding: 4, resource: { buffer: colIdxB } }, { binding: 7, resource: { buffer: countsBuf } },
+            ],
+          });
+          const pass1 = enc1.beginComputePass();
+          pass1.setPipeline(pCnt); pass1.setBindGroup(0, bgCnt); pass1.dispatchWorkgroups(Math.ceil(rowsA / 256)); pass1.end();
+          hScan = await wg.core.encodeExclusiveScan(enc1, { n: rowsA + 1, input: countsBuf, output: rowPtrC });
+          enc1.copyBufferToBuffer(rowPtrC, rowsA * 4, rdLast, 0, 4);
+          device.queue.submit([enc1.finish()]);
+
+          await rdLast.mapAsync(GPUMapMode.READ);
+          const nnzC = new Uint32Array(rdLast.getMappedRange().slice(0))[0];
+          rdLast.unmap();
+
+          const colIdxC = device.createBuffer({ size: Math.max(16, nnzC * 4), usage: S });
+          const valsC = device.createBuffer({ size: Math.max(16, nnzC * 4), usage: S });
+          if (nnzC === 0) return { rowPtrC, colIdxC, valsC, nnzC };
+
+          const ptrStride = rowsA + 1;
+          packedPtr = device.createBuffer({ size: Math.max(16, 2 * ptrStride * 4), usage: S });
+          uFill = makeUniform(new Uint32Array([rowsA, 0, ptrStride, 0]));
+
+          const enc2 = device.createCommandEncoder({ label: "wgnum:spgemm_numeric" });
+          enc2.copyBufferToBuffer(rowPtrA, 0, packedPtr, 0, ptrStride * 4);
+          enc2.copyBufferToBuffer(rowPtrC, 0, packedPtr, ptrStride * 4, ptrStride * 4);
+          const bgFill = device.createBindGroup({
+            layout: pFill.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: uFill } }, { binding: 1, resource: { buffer: packedPtr } },
+              { binding: 2, resource: { buffer: colIdxA } }, { binding: 3, resource: { buffer: rowPtrB } },
+              { binding: 4, resource: { buffer: colIdxB } }, { binding: 5, resource: { buffer: valsA } },
+              { binding: 6, resource: { buffer: valsB } }, { binding: 7, resource: { buffer: colIdxC } },
+              { binding: 8, resource: { buffer: valsC } },
+            ],
+          });
+          const pass2 = enc2.beginComputePass();
+          pass2.setPipeline(pFill); pass2.setBindGroup(0, bgFill); pass2.dispatchWorkgroups(Math.ceil(rowsA / 256)); pass2.end();
+          device.queue.submit([enc2.finish()]);
+          await device.queue.onSubmittedWorkDone();
+          return { rowPtrC, colIdxC, valsC, nnzC };
+        } finally {
+          hScan?.destroy?.();
+          [countsBuf, rdLast, uCnt, packedPtr, uFill].forEach((b) => b?.destroy?.());
+        }
+      },
+
+      /**
+       * Turnkey GPU BiCGSTAB solver for general NON-SYMMETRIC CSR systems A * x = b.
+       * Uses exact df64 inner products (Dekker fallback on unfused-FMA devices) and
+       * ALWAYS computes a fresh SpMV true residual `||b - A*x||_2 / ||b||_2` on exit!
+       */
+      async solveBiCGSTAB({ rows, rowPtr, colIdx, vals, b, x, maxIters = 120, useFma }) {
+        const effectiveFma = await resolveUseFma(useFma);
+        const wgRed = Math.min(256, Math.max(1, Math.ceil(rows / 256)));
+        const wgVec = Math.min(16384, Math.ceil(rows / 256));
+        const [pipeSpmv, pDotR0R, pRedRho, pUpdP, pDotR0V, pRedAlp, pCompS, pDotTsTt, pRedOmg, pUpdXr, pRedRn, pNrm] = await Promise.all([
+          getPipeline("sparse", "spmv_csr", "spmv_csr_scalar"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_dot_r0r"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_reduce_rho_beta"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_update_p"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_dot_r0v"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_reduce_alpha"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_compute_s"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_dot_ts_tt"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_reduce_omega"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_update_xr_norm"),
+          getPipeline("sparse", "bicgstab_ops", "bicg_reduce_rnorm"),
+          getPipeline("blas", "level2_gemv_ger", "nrm2_asum_pass1"),
+        ]);
+
+        const S = GPUBufferUsage.STORAGE, CD = GPUBufferUsage.COPY_DST, CS = GPUBufferUsage.COPY_SRC;
+        const bufR = device.createBuffer({ size: rows * 4, usage: S | CD | CS });
+        const bufR0 = device.createBuffer({ size: rows * 4, usage: S | CD });
+        const bufP = device.createBuffer({ size: rows * 4, usage: S | CD });
+        const bufV = device.createBuffer({ size: rows * 4, usage: S | CD });
+        const bufS = device.createBuffer({ size: rows * 4, usage: S });
+        const bufT = device.createBuffer({ size: rows * 4, usage: S });
+        const bufPart = device.createBuffer({ size: wgRed * 16, usage: S });
+        const bufState = device.createBuffer({ size: 64, usage: S | CD | CS });
+        const bufNrm = device.createBuffer({ size: wgRed * 8, usage: S | CS });
+        const rdState = device.createBuffer({ size: 64, usage: CD | GPUBufferUsage.MAP_READ });
+        const rdBNrm = device.createBuffer({ size: wgRed * 8, usage: CD | GPUBufferUsage.MAP_READ });
+        const rdRNrm = device.createBuffer({ size: wgRed * 8, usage: CD | GPUBufferUsage.MAP_READ });
+
+        const initState = new Float32Array(16);
+        initState[0] = 1.0; initState[4] = 1.0; initState[6] = 1.0;
+        device.queue.writeBuffer(bufState, 0, initState);
+
+        const abB = new ArrayBuffer(16), dvB = new DataView(abB);
+        dvB.setUint32(0, rows, true); dvB.setUint32(4, wgRed, true);
+        dvB.setFloat32(8, 0.0, true); dvB.setUint32(12, effectiveFma ? 1 : 0, true);
+        const uBicg = makeUniform(new Uint8Array(abB));
+
+        const abSp1 = new ArrayBuffer(16), dvS1 = new DataView(abSp1);
+        dvS1.setUint32(0, rows, true); dvS1.setFloat32(4, 1.0, true); dvS1.setFloat32(8, 0.0, true);
+        const uSpPos = makeUniform(new Uint8Array(abSp1));
+
+        const abSpRes = new ArrayBuffer(16), dvSR = new DataView(abSpRes);
+        dvSR.setUint32(0, rows, true); dvSR.setFloat32(4, -1.0, true); dvSR.setFloat32(8, 1.0, true);
+        const uSpRes = makeUniform(new Uint8Array(abSpRes));
+
+        const abNrm = new ArrayBuffer(32), dvN = new DataView(abNrm);
+        dvN.setUint32(0, rows, true); dvN.setUint32(12, 0, true);
+        dvN.setFloat32(24, 0.0, true); dvN.setUint32(28, effectiveFma ? 1 : 0, true);
+        const uNrm = makeUniform(new Uint8Array(abNrm));
+
+        const bgSpV = device.createBindGroup({ layout: pipeSpmv.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uSpPos } }, { binding: 1, resource: { buffer: rowPtr } },
+          { binding: 2, resource: { buffer: colIdx } }, { binding: 3, resource: { buffer: vals } },
+          { binding: 4, resource: { buffer: bufP } }, { binding: 5, resource: { buffer: bufV } },
+        ]});
+        const bgSpT = device.createBindGroup({ layout: pipeSpmv.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uSpPos } }, { binding: 1, resource: { buffer: rowPtr } },
+          { binding: 2, resource: { buffer: colIdx } }, { binding: 3, resource: { buffer: vals } },
+          { binding: 4, resource: { buffer: bufS } }, { binding: 5, resource: { buffer: bufT } },
+        ]});
+        const bgTrueRes = device.createBindGroup({ layout: pipeSpmv.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uSpRes } }, { binding: 1, resource: { buffer: rowPtr } },
+          { binding: 2, resource: { buffer: colIdx } }, { binding: 3, resource: { buffer: vals } },
+          { binding: 4, resource: { buffer: x } }, { binding: 5, resource: { buffer: bufR } },
+        ]});
+        const bgDotR0R = device.createBindGroup({ layout: pDotR0R.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 2, resource: { buffer: bufR } },
+          { binding: 3, resource: { buffer: bufR0 } }, { binding: 8, resource: { buffer: bufPart } },
+        ]});
+        const bgRedRho = device.createBindGroup({ layout: pRedRho.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 8, resource: { buffer: bufPart } },
+          { binding: 9, resource: { buffer: bufState } },
+        ]});
+        const bgUpdP = device.createBindGroup({ layout: pUpdP.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 2, resource: { buffer: bufR } },
+          { binding: 4, resource: { buffer: bufP } }, { binding: 5, resource: { buffer: bufV } },
+          { binding: 9, resource: { buffer: bufState } },
+        ]});
+        const bgDotR0V = device.createBindGroup({ layout: pDotR0V.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 3, resource: { buffer: bufR0 } },
+          { binding: 5, resource: { buffer: bufV } }, { binding: 8, resource: { buffer: bufPart } },
+        ]});
+        const bgRedAlp = device.createBindGroup({ layout: pRedAlp.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 8, resource: { buffer: bufPart } },
+          { binding: 9, resource: { buffer: bufState } },
+        ]});
+        const bgCompS = device.createBindGroup({ layout: pCompS.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 2, resource: { buffer: bufR } },
+          { binding: 5, resource: { buffer: bufV } }, { binding: 6, resource: { buffer: bufS } },
+          { binding: 9, resource: { buffer: bufState } },
+        ]});
+        const bgDotTsTt = device.createBindGroup({ layout: pDotTsTt.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 6, resource: { buffer: bufS } },
+          { binding: 7, resource: { buffer: bufT } }, { binding: 8, resource: { buffer: bufPart } },
+        ]});
+        const bgRedOmg = device.createBindGroup({ layout: pRedOmg.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 8, resource: { buffer: bufPart } },
+          { binding: 9, resource: { buffer: bufState } },
+        ]});
+        const bgUpdXr = device.createBindGroup({ layout: pUpdXr.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 1, resource: { buffer: x } },
+          { binding: 2, resource: { buffer: bufR } }, { binding: 4, resource: { buffer: bufP } },
+          { binding: 6, resource: { buffer: bufS } }, { binding: 7, resource: { buffer: bufT } },
+          { binding: 8, resource: { buffer: bufPart } }, { binding: 9, resource: { buffer: bufState } },
+        ]});
+        const bgRedRn = device.createBindGroup({ layout: pRedRn.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uBicg } }, { binding: 8, resource: { buffer: bufPart } },
+          { binding: 9, resource: { buffer: bufState } },
+        ]});
+        const bgNrmB = device.createBindGroup({ layout: pNrm.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uNrm } }, { binding: 2, resource: { buffer: b } }, { binding: 4, resource: { buffer: bufNrm } },
+        ]});
+        const bgNrmR = device.createBindGroup({ layout: pNrm.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uNrm } }, { binding: 2, resource: { buffer: bufR } }, { binding: 4, resource: { buffer: bufNrm } },
+        ]});
+
+        try {
+          const enc = device.createCommandEncoder({ label: "wgnum:solveBiCGSTAB" });
+          if (typeof enc.clearBuffer === "function") {
+            enc.clearBuffer(bufP, 0, rows * 4);
+            enc.clearBuffer(bufV, 0, rows * 4);
+          }
+          let pass = enc.beginComputePass();
+          pass.setPipeline(pNrm); pass.setBindGroup(0, bgNrmB); pass.dispatchWorkgroups(wgRed); pass.end();
+          enc.copyBufferToBuffer(bufNrm, 0, rdBNrm, 0, wgRed * 8);
+
+          enc.copyBufferToBuffer(b, 0, bufR, 0, rows * 4);
+          pass = enc.beginComputePass();
+          pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgTrueRes); pass.dispatchWorkgroups(wgVec); pass.end();
+          enc.copyBufferToBuffer(bufR, 0, bufR0, 0, rows * 4);
+
+          for (let it = 0; it < maxIters; it++) {
+            pass = enc.beginComputePass(); pass.setPipeline(pDotR0R); pass.setBindGroup(0, bgDotR0R); pass.dispatchWorkgroups(wgRed); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pRedRho); pass.setBindGroup(0, bgRedRho); pass.dispatchWorkgroups(1); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pUpdP); pass.setBindGroup(0, bgUpdP); pass.dispatchWorkgroups(wgVec); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgSpV); pass.dispatchWorkgroups(wgVec); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pDotR0V); pass.setBindGroup(0, bgDotR0V); pass.dispatchWorkgroups(wgRed); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pRedAlp); pass.setBindGroup(0, bgRedAlp); pass.dispatchWorkgroups(1); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pCompS); pass.setBindGroup(0, bgCompS); pass.dispatchWorkgroups(wgVec); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgSpT); pass.dispatchWorkgroups(wgVec); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pDotTsTt); pass.setBindGroup(0, bgDotTsTt); pass.dispatchWorkgroups(wgRed); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pRedOmg); pass.setBindGroup(0, bgRedOmg); pass.dispatchWorkgroups(1); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pUpdXr); pass.setBindGroup(0, bgUpdXr); pass.dispatchWorkgroups(wgRed); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pRedRn); pass.setBindGroup(0, bgRedRn); pass.dispatchWorkgroups(1); pass.end();
+          }
+
+          enc.copyBufferToBuffer(bufState, 0, rdState, 0, 64);
+          enc.copyBufferToBuffer(b, 0, bufR, 0, rows * 4);
+          pass = enc.beginComputePass(); pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgTrueRes); pass.dispatchWorkgroups(wgVec); pass.end();
+          pass = enc.beginComputePass(); pass.setPipeline(pNrm); pass.setBindGroup(0, bgNrmR); pass.dispatchWorkgroups(wgRed); pass.end();
+          enc.copyBufferToBuffer(bufNrm, 0, rdRNrm, 0, wgRed * 8);
+
+          device.queue.submit([enc.finish()]);
+          await Promise.all([rdState.mapAsync(GPUMapMode.READ), rdBNrm.mapAsync(GPUMapMode.READ), rdRNrm.mapAsync(GPUMapMode.READ)]);
+          const st = new Float32Array(rdState.getMappedRange().slice(0));
+          const bPart = new Float32Array(rdBNrm.getMappedRange().slice(0));
+          const rPart = new Float32Array(rdRNrm.getMappedRange().slice(0));
+          rdState.unmap(); rdBNrm.unmap(); rdRNrm.unmap();
+
+          let bNorm2 = 0, rTrue2 = 0;
+          for (let i = 0; i < wgRed; i++) {
+            bNorm2 += bPart[2 * i] + bPart[2 * i + 1];
+            rTrue2 += rPart[2 * i] + rPart[2 * i + 1];
+          }
+          const bNorm = Math.sqrt(Math.max(bNorm2, 0));
+          const denom = Math.max(bNorm, 1e-30);
+          return {
+            iterations: maxIters,
+            trueRelRes: Math.sqrt(Math.max(rTrue2, 0)) / denom,
+            recursiveRelRes: Math.sqrt(Math.max(st[10] + st[11], 0)) / denom,
+            bNorm,
+          };
+        } finally {
+          [bufR, bufR0, bufP, bufV, bufS, bufT, bufPart, bufState, bufNrm, rdState, rdBNrm, rdRNrm, uBicg, uSpPos, uSpRes, uNrm].forEach((buf) => buf.destroy());
+        }
+      },
+
+      /**
+       * Turnkey IC(0)-Preconditioned Conjugate Gradient solver for SPD CSR matrices.
+       * Automatically runs deadlock-free topological level-set IC(0) factorization,
+       * L -> U transpose, level-set SpSV preconditioning inside PCG, periodic true-residual
+       * refresh, and mandatory final true residual verification!
+       */
+      async solvePcgIc0({ rows, rowPtr, colIdx, vals, lowerRowPtr, lowerColIdx, lowerVals, upperRowPtr, upperColIdx, l2uMap, lowerSchedule, upperSchedule, b, x, maxIters = 60, refreshEvery = 25, useFma }) {
+        const effectiveFma = await resolveUseFma(useFma);
+        const wgRed = Math.min(256, Math.max(1, Math.ceil(rows / 256)));
+        const wgVec = Math.min(16384, Math.ceil(rows / 256));
+        const S = GPUBufferUsage.STORAGE, CD = GPUBufferUsage.COPY_DST, CS = GPUBufferUsage.COPY_SRC;
+
+        const nnzLower = l2uMap.size >>> 2;
+        const LVals = device.createBuffer({ size: Math.max(16, nnzLower * 4), usage: S | CD | CS });
+        const UVals = device.createBuffer({ size: Math.max(16, nnzLower * 4), usage: S | CD | CS });
+        const lowerLvlRowsBuf = device.createBuffer({ size: Math.max(16, lowerSchedule.levelRows.byteLength), usage: S | CD });
+        const upperLvlRowsBuf = device.createBuffer({ size: Math.max(16, upperSchedule.levelRows.byteLength), usage: S | CD });
+        device.queue.writeBuffer(lowerLvlRowsBuf, 0, lowerSchedule.levelRows);
+        device.queue.writeBuffer(upperLvlRowsBuf, 0, upperSchedule.levelRows);
+
+        const bufR = device.createBuffer({ size: rows * 4, usage: S | CD | CS });
+        const bufY = device.createBuffer({ size: rows * 4, usage: S });
+        const bufZ = device.createBuffer({ size: rows * 4, usage: S });
+        const bufP = device.createBuffer({ size: rows * 4, usage: S });
+        const bufAp = device.createBuffer({ size: rows * 4, usage: S });
+        const bufPart = device.createBuffer({ size: wgRed * 16, usage: S });
+        const bufState = device.createBuffer({ size: 48, usage: S | CS });
+        const bufNrm = device.createBuffer({ size: wgRed * 8, usage: S | CS });
+        const rdState = device.createBuffer({ size: 48, usage: CD | GPUBufferUsage.MAP_READ });
+        const rdBNrm = device.createBuffer({ size: wgRed * 8, usage: CD | GPUBufferUsage.MAP_READ });
+        const rdRNrm = device.createBuffer({ size: wgRed * 8, usage: CD | GPUBufferUsage.MAP_READ });
+
+        const [pipeSpmv, pInitZ, pRedIni, pPap, pRedPap, pUpdXr, pDotRz, pRedRz, pUpdP, pNrm] = await Promise.all([
+          getPipeline("sparse", "spmv_csr", "spmv_csr_scalar"),
+          getPipeline("sparse", "pcg_ops", "pcg_init_from_z"),
+          getPipeline("sparse", "pcg_ops", "pcg_reduce_init"),
+          getPipeline("sparse", "pcg_ops", "pcg_dot_pap"),
+          getPipeline("sparse", "pcg_ops", "pcg_reduce_pap"),
+          getPipeline("sparse", "pcg_ops", "pcg_update_xr_only"),
+          getPipeline("sparse", "pcg_ops", "pcg_dot_rz_rr_only"),
+          getPipeline("sparse", "pcg_ops", "pcg_reduce_rz_beta"),
+          getPipeline("sparse", "pcg_ops", "pcg_update_p"),
+          getPipeline("blas", "level2_gemv_ger", "nrm2_asum_pass1"),
+        ]);
+
+        const abPcg = new ArrayBuffer(16), dvP = new DataView(abPcg);
+        dvP.setUint32(0, rows, true); dvP.setUint32(4, wgRed, true);
+        dvP.setFloat32(8, 0.0, true); dvP.setUint32(12, effectiveFma ? 1 : 0, true);
+        const uPcg = makeUniform(new Uint8Array(abPcg));
+
+        const abSp1 = new ArrayBuffer(16), dvS1 = new DataView(abSp1);
+        dvS1.setUint32(0, rows, true); dvS1.setFloat32(4, 1.0, true); dvS1.setFloat32(8, 0.0, true);
+        const uSpPos = makeUniform(new Uint8Array(abSp1));
+
+        const abSpRes = new ArrayBuffer(16), dvSR = new DataView(abSpRes);
+        dvSR.setUint32(0, rows, true); dvSR.setFloat32(4, -1.0, true); dvSR.setFloat32(8, 1.0, true);
+        const uSpRes = makeUniform(new Uint8Array(abSpRes));
+
+        const abNrm = new ArrayBuffer(32), dvN = new DataView(abNrm);
+        dvN.setUint32(0, rows, true); dvN.setUint32(12, 0, true);
+        dvN.setFloat32(24, 0.0, true); dvN.setUint32(28, effectiveFma ? 1 : 0, true);
+        const uNrm = makeUniform(new Uint8Array(abNrm));
+
+        const bgSpmv = device.createBindGroup({ layout: pipeSpmv.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uSpPos } }, { binding: 1, resource: { buffer: rowPtr } },
+          { binding: 2, resource: { buffer: colIdx } }, { binding: 3, resource: { buffer: vals } },
+          { binding: 4, resource: { buffer: bufP } }, { binding: 5, resource: { buffer: bufAp } },
+        ]});
+        const bgTrueRes = device.createBindGroup({ layout: pipeSpmv.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uSpRes } }, { binding: 1, resource: { buffer: rowPtr } },
+          { binding: 2, resource: { buffer: colIdx } }, { binding: 3, resource: { buffer: vals } },
+          { binding: 4, resource: { buffer: x } }, { binding: 5, resource: { buffer: bufR } },
+        ]});
+        const bgInitZ = device.createBindGroup({ layout: pInitZ.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 2, resource: { buffer: bufR } },
+          { binding: 3, resource: { buffer: bufZ } }, { binding: 4, resource: { buffer: bufP } },
+          { binding: 7, resource: { buffer: bufPart } },
+        ]});
+        const bgRedIni = device.createBindGroup({ layout: pRedIni.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 7, resource: { buffer: bufPart } }, { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgPap = device.createBindGroup({ layout: pPap.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 4, resource: { buffer: bufP } },
+          { binding: 5, resource: { buffer: bufAp } }, { binding: 7, resource: { buffer: bufPart } },
+        ]});
+        const bgRedPap = device.createBindGroup({ layout: pRedPap.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 7, resource: { buffer: bufPart } }, { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgUpdXr = device.createBindGroup({ layout: pUpdXr.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 1, resource: { buffer: x } },
+          { binding: 2, resource: { buffer: bufR } }, { binding: 4, resource: { buffer: bufP } },
+          { binding: 5, resource: { buffer: bufAp } }, { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgDotRz = device.createBindGroup({ layout: pDotRz.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 2, resource: { buffer: bufR } },
+          { binding: 3, resource: { buffer: bufZ } }, { binding: 7, resource: { buffer: bufPart } },
+        ]});
+        const bgRedRz = device.createBindGroup({ layout: pRedRz.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 7, resource: { buffer: bufPart } }, { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgUpdP = device.createBindGroup({ layout: pUpdP.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 3, resource: { buffer: bufZ } },
+          { binding: 4, resource: { buffer: bufP } }, { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgNrmB = device.createBindGroup({ layout: pNrm.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uNrm } }, { binding: 2, resource: { buffer: b } }, { binding: 4, resource: { buffer: bufNrm } },
+        ]});
+        const bgNrmR = device.createBindGroup({ layout: pNrm.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uNrm } }, { binding: 2, resource: { buffer: bufR } }, { binding: 4, resource: { buffer: bufNrm } },
+        ]});
+
+        const handles = [];
+        const applyIc0Precond = async (enc) => {
+          for (let lv = 0; lv < lowerSchedule.numLevels; lv++) {
+            const st = lowerSchedule.levelPtr[lv], cnt = lowerSchedule.levelPtr[lv + 1] - st;
+            handles.push(await this.encodeSpsvLevelStep(enc, {
+              levelStart: st, levelCount: cnt, levelRows: lowerLvlRowsBuf,
+              rowPtr: lowerRowPtr, colIdx: lowerColIdx, vals: LVals, rhs: bufR, x: bufY, upper: false,
+            }));
+          }
+          for (let lv = 0; lv < upperSchedule.numLevels; lv++) {
+            const st = upperSchedule.levelPtr[lv], cnt = upperSchedule.levelPtr[lv + 1] - st;
+            handles.push(await this.encodeSpsvLevelStep(enc, {
+              levelStart: st, levelCount: cnt, levelRows: upperLvlRowsBuf,
+              rowPtr: upperRowPtr, colIdx: upperColIdx, vals: UVals, rhs: bufY, x: bufZ, upper: true,
+            }));
+          }
+        };
+
+        try {
+          const enc = device.createCommandEncoder({ label: "wgnum:solvePcgIc0" });
+          for (let lv = 0; lv < lowerSchedule.numLevels; lv++) {
+            const st = lowerSchedule.levelPtr[lv], cnt = lowerSchedule.levelPtr[lv + 1] - st;
+            handles.push(await this.encodeIc0LevelStep(enc, {
+              levelStart: st, levelCount: cnt, levelRows: lowerLvlRowsBuf,
+              rowPtr: lowerRowPtr, colIdx: lowerColIdx, AVals: lowerVals, LVals,
+            }));
+          }
+          handles.push(await this.encodeTransposeLToU(enc, { nnz: nnzLower, l2uMap, LIn: LVals, UOut: UVals }));
+
+          let pass = enc.beginComputePass();
+          pass.setPipeline(pNrm); pass.setBindGroup(0, bgNrmB); pass.dispatchWorkgroups(wgRed); pass.end();
+          enc.copyBufferToBuffer(bufNrm, 0, rdBNrm, 0, wgRed * 8);
+
+          enc.copyBufferToBuffer(b, 0, bufR, 0, rows * 4);
+          pass = enc.beginComputePass(); pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgTrueRes); pass.dispatchWorkgroups(wgVec); pass.end();
+          await applyIc0Precond(enc);
+          pass = enc.beginComputePass(); pass.setPipeline(pInitZ); pass.setBindGroup(0, bgInitZ); pass.dispatchWorkgroups(wgRed); pass.end();
+          pass = enc.beginComputePass(); pass.setPipeline(pRedIni); pass.setBindGroup(0, bgRedIni); pass.dispatchWorkgroups(1); pass.end();
+
+          for (let it = 0; it < maxIters; it++) {
+            pass = enc.beginComputePass(); pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgSpmv); pass.dispatchWorkgroups(wgVec); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pPap); pass.setBindGroup(0, bgPap); pass.dispatchWorkgroups(wgRed); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pRedPap); pass.setBindGroup(0, bgRedPap); pass.dispatchWorkgroups(1); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pUpdXr); pass.setBindGroup(0, bgUpdXr); pass.dispatchWorkgroups(wgVec); pass.end();
+            await applyIc0Precond(enc);
+            pass = enc.beginComputePass(); pass.setPipeline(pDotRz); pass.setBindGroup(0, bgDotRz); pass.dispatchWorkgroups(wgRed); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pRedRz); pass.setBindGroup(0, bgRedRz); pass.dispatchWorkgroups(1); pass.end();
+            pass = enc.beginComputePass(); pass.setPipeline(pUpdP); pass.setBindGroup(0, bgUpdP); pass.dispatchWorkgroups(wgVec); pass.end();
+
+            if (refreshEvery > 0 && (it + 1) < maxIters && ((it + 1) % refreshEvery) === 0) {
+              enc.copyBufferToBuffer(b, 0, bufR, 0, rows * 4);
+              pass = enc.beginComputePass(); pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgTrueRes); pass.dispatchWorkgroups(wgVec); pass.end();
+              await applyIc0Precond(enc);
+              pass = enc.beginComputePass(); pass.setPipeline(pInitZ); pass.setBindGroup(0, bgInitZ); pass.dispatchWorkgroups(wgRed); pass.end();
+              pass = enc.beginComputePass(); pass.setPipeline(pRedIni); pass.setBindGroup(0, bgRedIni); pass.dispatchWorkgroups(1); pass.end();
+            }
+          }
+
+          enc.copyBufferToBuffer(bufState, 0, rdState, 0, 48);
+          enc.copyBufferToBuffer(b, 0, bufR, 0, rows * 4);
+          pass = enc.beginComputePass(); pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgTrueRes); pass.dispatchWorkgroups(wgVec); pass.end();
+          pass = enc.beginComputePass(); pass.setPipeline(pNrm); pass.setBindGroup(0, bgNrmR); pass.dispatchWorkgroups(wgRed); pass.end();
+          enc.copyBufferToBuffer(bufNrm, 0, rdRNrm, 0, wgRed * 8);
+
+          device.queue.submit([enc.finish()]);
+          await Promise.all([rdState.mapAsync(GPUMapMode.READ), rdBNrm.mapAsync(GPUMapMode.READ), rdRNrm.mapAsync(GPUMapMode.READ)]);
+          const st = new Float32Array(rdState.getMappedRange().slice(0));
+          const bPart = new Float32Array(rdBNrm.getMappedRange().slice(0));
+          const rPart = new Float32Array(rdRNrm.getMappedRange().slice(0));
+          rdState.unmap(); rdBNrm.unmap(); rdRNrm.unmap();
+
+          let bNorm2 = 0, rTrue2 = 0;
+          for (let i = 0; i < wgRed; i++) {
+            bNorm2 += bPart[2 * i] + bPart[2 * i + 1];
+            rTrue2 += rPart[2 * i] + rPart[2 * i + 1];
+          }
+          const bNorm = Math.sqrt(Math.max(bNorm2, 0));
+          const denom = Math.max(bNorm, 1e-30);
+          return {
+            iterations: maxIters,
+            trueRelRes: Math.sqrt(Math.max(rTrue2, 0)) / denom,
+            recursiveRelRes: Math.sqrt(Math.max(st[6] + st[7], 0)) / denom,
+            bNorm,
+          };
+        } finally {
+          for (const h of handles) h?.destroy?.();
+          [LVals, UVals, lowerLvlRowsBuf, upperLvlRowsBuf, bufR, bufY, bufZ, bufP, bufAp, bufPart, bufState, bufNrm, rdState, rdBNrm, rdRNrm, uPcg, uSpPos, uSpRes, uNrm].forEach((buf) => buf.destroy());
+        }
+      },
     },
 
     /** Encode wgFFT (cuFFT pillar: 1D C2C, R2C/C2R, 2D C2C & Transpose, 14-digit df64 1D FFT). */
@@ -1951,6 +3384,229 @@ export function createWgNum(device, options = {}) {
         pass.end();
         return u;
       },
+
+      /**
+       * Four-Step Large-N 1D Complex-to-Complex FFT (4,096 .. 4,194,304!).
+       * Uses Bailey's 4-step algorithm with fused `transpose_twiddle_c2c` (24-bit Cody-Waite trig).
+       * Supports `input === output`; `scratch` must be distinct (`batch * n * 8` bytes).
+       */
+      async encodeFft1dFourStep(encoder, { n, batch = 1, input, scratch, output, inverse = false, scale }) {
+        if (!isPow2(n) || n < 4096 || n > 4194304) {
+          throw new RangeError(`encodeFft1dFourStep: n must be a power of 2 in 4096..4194304 (got ${n})`);
+        }
+        const ownScratch = !scratch;
+        const scBuf = scratch ?? device.createBuffer({
+          size: batch * n * 8,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+        });
+        if (scBuf === input || scBuf === output) {
+          throw new RangeError("encodeFft1dFourStep: scratch buffer must be distinct from input and output");
+        }
+        const logN = Math.round(Math.log2(n));
+        const n1 = 1 << (logN >>> 1);
+        const n2 = n / n1;
+        const dir = inverse ? 1.0 : -1.0;
+        const effScale = scale ?? (inverse ? 1.0 / n : 1.0);
+
+        const u1 = await this.encodeTranspose2d(encoder, { H: n1, W: n2, batch, input, output: scBuf });
+        const u2 = await this.encodeFft1dC2C(encoder, { n: n1, batch: batch * n2, input: scBuf, output, inverse, scale: 1.0 });
+        const u3 = await this.encodeTranspose2d(encoder, { H: n2, W: n1, batch, input: output, output: scBuf, twiddleDir: dir });
+        const u4 = await this.encodeFft1dC2C(encoder, { n: n2, batch: batch * n1, input: scBuf, output, inverse, scale: effScale });
+        const u5 = await this.encodeTranspose2d(encoder, { H: n1, W: n2, batch, input: output, output: scBuf });
+        encoder.copyBufferToBuffer(scBuf, 0, output, 0, batch * n * 8);
+        const handles = [u1, u2, u3, u4, u5];
+        if (ownScratch) handles.push(scBuf);
+        return makeCompositeHandle(handles);
+      },
+
+      /**
+       * Arbitrary-Length 1D Complex-to-Complex FFT (ANY integer n >= 2: primes, 96, 100, 300, 1000, ...!).
+       * Automatically routes power-of-2 sizes to direct/four-step FFT and all non-power-of-2 or
+       * small sizes through exact Bluestein Chirp-Z convolution with 24-bit Cody-Waite trig!
+       */
+      async encodeFft1dArbitrary(encoder, { n, batch = 1, input, output, inverse = false, scale }) {
+        if (!Number.isInteger(n) || n < 2) {
+          throw new RangeError(`encodeFft1dArbitrary: n must be an integer >= 2 (got ${n})`);
+        }
+        if (isPow2(n) && n >= 64 && n <= 2048) {
+          return this.encodeFft1dC2C(encoder, { n, batch, input, output, inverse, scale });
+        }
+        if (isPow2(n) && n >= 4096 && n <= 4194304) {
+          return this.encodeFft1dFourStep(encoder, { n, batch, input, output, inverse, scale });
+        }
+        // Bluestein padded power-of-2 length M >= max(64, 2*n - 1)
+        let m = 64;
+        while (m < 2 * n - 1) m <<= 1;
+        if (m > 4194304) throw new RangeError(`encodeFft1dArbitrary: n=${n} exceeds max Bluestein padded length`);
+
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const bufA = device.createBuffer({ size: batch * m * 8, usage: S });
+        const bufFA = device.createBuffer({ size: batch * m * 8, usage: S });
+        const bufB = device.createBuffer({ size: m * 8, usage: S });
+        const bufFB = device.createBuffer({ size: m * 8, usage: S });
+
+        const [pA, pB, pMul, pPost] = await Promise.all([
+          getPipeline("fft", "fft_bluestein", "bluestein_prep_a"),
+          getPipeline("fft", "fft_bluestein", "bluestein_prep_b"),
+          getPipeline("fft", "fft_bluestein", "bluestein_cmul"),
+          getPipeline("fft", "fft_bluestein", "bluestein_post"),
+        ]);
+
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true); dv.setUint32(4, m, true); dv.setUint32(8, batch, true); dv.setUint32(12, 0, true);
+        dv.setFloat32(16, inverse ? 1.0 : -1.0, true);
+        dv.setFloat32(20, scale ?? (inverse ? 1.0 / n : 1.0), true);
+        const u = makeUniform(new Uint8Array(ab));
+
+        const runPow2 = (inB, outB, bCnt, inv, sc) =>
+          m <= 2048
+            ? this.encodeFft1dC2C(encoder, { n: m, batch: bCnt, input: inB, output: outB, inverse: inv, scale: sc })
+            : this.encodeFft1dFourStep(encoder, { n: m, batch: bCnt, input: inB, output: outB, inverse: inv, scale: sc });
+
+        const bgA = device.createBindGroup({
+          layout: pA.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: input } }, { binding: 3, resource: { buffer: bufA } }],
+        });
+        let pass = encoder.beginComputePass();
+        pass.setPipeline(pA); pass.setBindGroup(0, bgA); pass.dispatchWorkgroups(Math.ceil((batch * m) / 256)); pass.end();
+
+        const bgB = device.createBindGroup({
+          layout: pB.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: u } }, { binding: 3, resource: { buffer: bufB } }],
+        });
+        pass = encoder.beginComputePass();
+        pass.setPipeline(pB); pass.setBindGroup(0, bgB); pass.dispatchWorkgroups(Math.ceil(m / 256)); pass.end();
+
+        const hFA = await runPow2(bufA, bufFA, batch, false, 1.0);
+        const hFB = await runPow2(bufB, bufFB, 1, false, 1.0);
+
+        const bgMul = device.createBindGroup({
+          layout: pMul.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: bufFA } },
+            { binding: 2, resource: { buffer: bufFB } }, { binding: 3, resource: { buffer: bufA } },
+          ],
+        });
+        pass = encoder.beginComputePass();
+        pass.setPipeline(pMul); pass.setBindGroup(0, bgMul); pass.dispatchWorkgroups(Math.ceil((batch * m) / 256)); pass.end();
+
+        const hInv = await runPow2(bufA, bufFA, batch, true, 1.0 / m);
+
+        const bgPost = device.createBindGroup({
+          layout: pPost.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: bufFA } }, { binding: 3, resource: { buffer: output } }],
+        });
+        pass = encoder.beginComputePass();
+        pass.setPipeline(pPost); pass.setBindGroup(0, bgPost); pass.dispatchWorkgroups(Math.ceil((batch * n) / 256)); pass.end();
+
+        return makeCompositeHandle([u, hFA, hFB, hInv, bufA, bufFA, bufB, bufFB]);
+      },
+
+      /** Full 2D Real-to-Complex FFT: real `[batch, H, W]` -> complex `[batch, H, W/2 + 1]`. */
+      async encodeFft2dR2C(encoder, { H, W, batch = 1, input, scratch, output, scale = 1.0 }) {
+        if (!isPow2(H) || H < 64 || H > 2048 || !isPow2(W) || W < 128 || W > 4096) {
+          throw new RangeError(`encodeFft2dR2C: requires H in 64..2048 and W in 128..4096 (powers of 2; got ${H}x${W})`);
+        }
+        const halfW = (W >>> 1) + 1;
+        const ownScratch = !scratch;
+        const scBuf = scratch ?? device.createBuffer({
+          size: batch * H * halfW * 8,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+        });
+        if (scBuf === input || scBuf === output) {
+          throw new RangeError("encodeFft2dR2C: scratch must be distinct from input and output");
+        }
+        const u1 = await this.encodeFft1dR2C(encoder, { n: W, batch: batch * H, input, output: scBuf, scale: 1.0 });
+        const u2 = await this.encodeTranspose2d(encoder, { H, W: halfW, batch, input: scBuf, output });
+        const u3 = await this.encodeFft1dC2C(encoder, { n: H, batch: batch * halfW, input: output, output: scBuf, inverse: false, scale });
+        const u4 = await this.encodeTranspose2d(encoder, { H: halfW, W: H, batch, input: scBuf, output });
+        const handles = [u1, u2, u3, u4];
+        if (ownScratch) handles.push(scBuf);
+        return makeCompositeHandle(handles);
+      },
+
+      /** Full 2D Complex-to-Real Inverse FFT: complex `[batch, H, W/2 + 1]` -> real `[batch, H, W]`. */
+      async encodeFft2dC2R(encoder, { H, W, batch = 1, input, scratch, output, scale }) {
+        if (!isPow2(H) || H < 64 || H > 2048 || !isPow2(W) || W < 128 || W > 4096) {
+          throw new RangeError(`encodeFft2dC2R: requires H in 64..2048 and W in 128..4096 (powers of 2; got ${H}x${W})`);
+        }
+        const halfW = (W >>> 1) + 1;
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const ownScratch = !scratch;
+        const scBuf = scratch ?? device.createBuffer({ size: batch * H * halfW * 8, usage: S });
+        const tmpC = device.createBuffer({ size: batch * H * halfW * 8, usage: S });
+        const u1 = await this.encodeTranspose2d(encoder, { H, W: halfW, batch, input, output: scBuf });
+        const u2 = await this.encodeFft1dC2C(encoder, { n: H, batch: batch * halfW, input: scBuf, output: tmpC, inverse: true, scale: 1.0 / H });
+        const u3 = await this.encodeTranspose2d(encoder, { H: halfW, W: H, batch, input: tmpC, output: scBuf });
+        const u4 = await this.encodeFft1dC2R(encoder, { n: W, batch: batch * H, input: scBuf, output, scale: scale ?? (1.0 / (W >>> 1)) });
+        const handles = [u1, u2, u3, u4, tmpC];
+        if (ownScratch) handles.push(scBuf);
+        return makeCompositeHandle(handles);
+      },
+
+      /** Full 3D Complex-to-Complex FFT `[batch, D, H, W]` (D, H, W powers of 2 in 64..2048). */
+      async encodeFft3dC2C(encoder, { D, H, W, batch = 1, input, scratch, output, inverse = false, scale }) {
+        if (!isPow2(D) || D < 64 || D > 2048 || !isPow2(H) || H < 64 || H > 2048 || !isPow2(W) || W < 64 || W > 2048) {
+          throw new RangeError(`encodeFft3dC2C: D, H, W must be powers of 2 in 64..2048 (got ${D}x${H}x${W})`);
+        }
+        const ownScratch = !scratch;
+        const totalBytes = batch * D * H * W * 8;
+        const scBuf = scratch ?? device.createBuffer({
+          size: totalBytes,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+        });
+        if (scBuf === input || scBuf === output) {
+          throw new RangeError("encodeFft3dC2C: scratch must be distinct from input and output");
+        }
+        const sD = scale ?? (inverse ? 1.0 / D : 1.0);
+        const u2d = await this.encodeFft2dC2C(encoder, { H, W, batch: batch * D, input, scratch: scBuf, output, inverse });
+        const uT1 = await this.encodeTranspose2d(encoder, { H: D, W: H * W, batch, input: output, output: scBuf });
+        const u1d = await this.encodeFft1dC2C(encoder, { n: D, batch: batch * H * W, input: scBuf, output, inverse, scale: sD });
+        const uT2 = await this.encodeTranspose2d(encoder, { H: H * W, W: D, batch, input: output, output: scBuf });
+        encoder.copyBufferToBuffer(scBuf, 0, output, 0, totalBytes);
+        const handles = [u2d, uT1, u1d, uT2];
+        if (ownScratch) handles.push(scBuf);
+        return makeCompositeHandle(handles);
+      },
+
+      /**
+       * cuFFT-style reusable FFT Plan: pre-warms pipelines and allocates persistent scratch
+       * once, exposing `.encode(encoder, { input, output })` and `.destroy()`.
+       */
+      async createPlan(config) {
+        const { type = "1d", n, H, W, D, batch = 1, inverse = false, scale } = config;
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        let scratch = null;
+        if (type === "1d" && isPow2(n) && n >= 4096) {
+          scratch = device.createBuffer({ size: batch * n * 8, usage: S });
+        } else if (type === "2d") {
+          scratch = device.createBuffer({ size: batch * H * W * 8, usage: S });
+        } else if (type === "2d_r2c" || type === "2d_c2r") {
+          scratch = device.createBuffer({ size: batch * H * ((W >>> 1) + 1) * 8, usage: S });
+        } else if (type === "3d") {
+          scratch = device.createBuffer({ size: batch * D * H * W * 8, usage: S });
+        }
+        const fftApi = this;
+        return {
+          config: { ...config },
+          scratch,
+          async encode(encoder, { input, output }) {
+            if (type === "1d") {
+              if (isPow2(n) && n >= 64 && n <= 2048) return fftApi.encodeFft1dC2C(encoder, { n, batch, input, output, inverse, scale });
+              if (isPow2(n) && n >= 4096) return fftApi.encodeFft1dFourStep(encoder, { n, batch, input, scratch, output, inverse, scale });
+              return fftApi.encodeFft1dArbitrary(encoder, { n, batch, input, output, inverse, scale });
+            }
+            if (type === "r2c") return fftApi.encodeFft1dR2C(encoder, { n, batch, input, output, scale });
+            if (type === "c2r") return fftApi.encodeFft1dC2R(encoder, { n, batch, input, output, scale });
+            if (type === "2d") return fftApi.encodeFft2dC2C(encoder, { H, W, batch, input, scratch, output, inverse, scale });
+            if (type === "2d_r2c") return fftApi.encodeFft2dR2C(encoder, { H, W, batch, input, scratch, output, scale });
+            if (type === "2d_c2r") return fftApi.encodeFft2dC2R(encoder, { H, W, batch, input, scratch, output, scale });
+            if (type === "3d") return fftApi.encodeFft3dC2C(encoder, { D, H, W, batch, input, scratch, output, inverse, scale });
+            throw new RangeError(`createPlan: unsupported FFT plan type "${type}"`);
+          },
+          destroy() { scratch?.destroy?.(); },
+        };
+      },
     },
 
     /** Encode wgRAND (cuRAND parity: Bit-Exact Philox4x32-10, Uniform/df64/Normal/LogNormal/Poisson/Exp/Gamma, Sobol32 QMC). */
@@ -2040,6 +3696,52 @@ export function createWgNum(device, options = {}) {
         pass.dispatchWorkgroups(Math.ceil(nPoints / 2048), dims, 1);
         pass.end();
         return u;
+      },
+
+      async _encodeRandExt(encoder, ep, { n, p = 0.5, trials = 1, cdf, output, seed = 12345n, offset = 0, subseq = 0 }) {
+        const pipe = await getPipeline("rand", "rand_extended", ep);
+        const sBig = BigInt(seed);
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true);
+        dv.setUint32(4, Number(sBig & 0xFFFFFFFFn), true);
+        dv.setUint32(8, Number((sBig >> 32n) & 0xFFFFFFFFn), true);
+        dv.setUint32(12, offset >>> 0, true);
+        dv.setFloat32(16, p, true);
+        dv.setUint32(20, trials >>> 0, true);
+        dv.setUint32(24, subseq >>> 0, true);
+        dv.setUint32(28, 0, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const entries = [{ binding: 0, resource: { buffer: u } }, { binding: 2, resource: { buffer: output } }];
+        if (cdf) entries.push({ binding: 1, resource: { buffer: cdf } });
+        const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(n / 256));
+        pass.end();
+        return u;
+      },
+
+      encodePhiloxBernoulli(enc, opts) {
+        const p = opts.p ?? 0.5;
+        if (!(p >= 0 && p <= 1)) throw new RangeError(`encodePhiloxBernoulli: p must be in [0, 1] (got ${p})`);
+        return this._encodeRandExt(enc, "philox_bernoulli", { ...opts, p });
+      },
+
+      encodePhiloxBinomial(enc, opts) {
+        const p = opts.p ?? 0.5;
+        const trials = opts.trials ?? 10;
+        if (!(p >= 0 && p <= 1) || !Number.isInteger(trials) || trials < 1) {
+          throw new RangeError(`encodePhiloxBinomial: invalid p=${p}, trials=${trials}`);
+        }
+        return this._encodeRandExt(enc, "philox_binomial", { ...opts, p, trials });
+      },
+
+      encodePhiloxCategorical(enc, opts) {
+        const K = opts.numClasses;
+        if (!Number.isInteger(K) || K < 1 || !opts.cdf) {
+          throw new RangeError(`encodePhiloxCategorical: requires numClasses >= 1 and cdf buffer`);
+        }
+        return this._encodeRandExt(enc, "philox_categorical", { ...opts, trials: K, cdf: opts.cdf });
       },
     },
 
@@ -2208,6 +3910,61 @@ export function createWgNum(device, options = {}) {
       },
 
       encodeBatchedSgemm: encodeBatchedSgemmInternal,
+
+      /**
+       * Turnkey binary Einstein summation executor (`TTGT`: Permute -> Batched SGEMM -> Permute).
+       * Supports ANY valid binary einsum expression (e.g. `"bhqd,bhkd->bhqk"`, `"ijkl,klmn->ijmn"`, `"ij,jk->ik"`).
+       * Automatically allocates & destroys only the temporary permuted buffers needed!
+       */
+      async encodeEinsum(encoder, { expr, shapeA, shapeB, A, B, C, alpha = 1.0, beta = 0.0 }) {
+        const plan = parseEinsumPlan(expr, shapeA, shapeB);
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const cleanup = [];
+
+        let bufA = A;
+        if (plan.needsPermA) {
+          const nA = shapeA.reduce((a, b) => a * b, 1);
+          bufA = device.createBuffer({ size: Math.max(16, nA * 4), usage: S });
+          cleanup.push(bufA);
+          cleanup.push(await this.encodePermute(encoder, { srcShape: shapeA, perm: plan.permA, src: A, dst: bufA }));
+        }
+
+        let bufB = B;
+        if (plan.needsPermB) {
+          const nB = shapeB.reduce((a, b) => a * b, 1);
+          bufB = device.createBuffer({ size: Math.max(16, nB * 4), usage: S });
+          cleanup.push(bufB);
+          cleanup.push(await this.encodePermute(encoder, { srcShape: shapeB, perm: plan.permB, src: B, dst: bufB }));
+        }
+
+        const nC = plan.batch * plan.M * plan.N;
+        if (!plan.needsPermC) {
+          cleanup.push(await encodeBatchedSgemmInternal(encoder, {
+            batch: plan.batch, M: plan.M, N: plan.N, K: plan.K, A: bufA, B: bufB, C, alpha, beta,
+          }));
+        } else {
+          const tmpC = device.createBuffer({ size: Math.max(16, nC * 4), usage: S });
+          cleanup.push(tmpC);
+          cleanup.push(await encodeBatchedSgemmInternal(encoder, {
+            batch: plan.batch, M: plan.M, N: plan.N, K: plan.K, A: bufA, B: bufB, C: tmpC, alpha, beta: 0.0,
+          }));
+          if (beta === 0.0) {
+            cleanup.push(await this.encodePermute(encoder, { srcShape: plan.targetCShape, perm: plan.permC, src: tmpC, dst: C }));
+          } else {
+            const permOut = device.createBuffer({ size: Math.max(16, nC * 4), usage: S });
+            const cCopy = device.createBuffer({ size: Math.max(16, nC * 4), usage: S });
+            cleanup.push(permOut, cCopy);
+            cleanup.push(await this.encodePermute(encoder, { srcShape: plan.targetCShape, perm: plan.permC, src: tmpC, dst: permOut }));
+            encoder.copyBufferToBuffer(C, 0, cCopy, 0, nC * 4);
+            cleanup.push(await this.encodeElementwise(encoder, {
+              shape: [nC], strA: [1], strB: [1], A: permOut, B: cCopy, D: C, op: 0, alpha: 1.0, beta,
+            }));
+          }
+        }
+        const handle = makeCompositeHandle(cleanup);
+        handle.plan = plan;
+        return handle;
+      },
     },
 
     /** Encode wgDNN (cuDNN parity: Conv2D, Depthwise3x3, Softmax/Bwd, LayerNorm, RMSNorm, BatchNorm2D, Pool2D, Activations/SwiGLU, FlashAttention-2). */
@@ -2216,17 +3973,7 @@ export function createWgNum(device, options = {}) {
         const { N, Cin, Hin, Win, Cout = Cin, Kh = 3, Kw = 3, strideH = 1, strideW = 1, padH = 1, padW = 1, dilH = 1, dilW = 1, act = 0 } = opts;
         const Hout = opts.Hout ?? Math.floor((Hin + 2 * padH - dilH * (Kh - 1) - 1) / strideH) + 1;
         const Wout = opts.Wout ?? Math.floor((Win + 2 * padW - dilW * (Kw - 1) - 1) / strideW) + 1;
-        function assertWorkgroupStorage(fnName, requiredBytes) {
-    const lim = device.limits?.maxComputeWorkgroupStorageSize;
-    if (typeof lim === "number" && lim < requiredBytes) {
-      throw new RangeError(
-        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
-        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
-      );
-    }
-  }
-
-  return {
+        return {
           Hout, Wout,
           uni: makeUniform(new Uint32Array([N, Cin, Hin, Win, Cout, Hout, Wout, Kh, Kw, strideH, strideW, padH, padW, dilH, dilW, act])),
         };
@@ -2581,6 +4328,248 @@ export function createWgNum(device, options = {}) {
         pass.end();
         return u;
       },
+
+      /**
+       * Turnkey 2D Convolution (`im2col -> SGEMM -> optional bias + activation`).
+       * Supports arbitrary `N, Cin, Hin, Win, Cout, Kh, Kw, stride, pad, dil, act`!
+       */
+      async encodeConv2d(encoder, opts) {
+        const { N, Cin, Hin, Win, Cout, Kh = 3, Kw = 3, strideH = 1, strideW = 1, padH = 1, padW = 1, dilH = 1, dilW = 1, act = 0, input, weight, bias, output } = opts;
+        const Hout = Math.floor((Hin + 2 * padH - dilH * (Kh - 1) - 1) / strideH) + 1;
+        const Wout = Math.floor((Win + 2 * padW - dilW * (Kw - 1) - 1) / strideW) + 1;
+        const K = Cin * Kh * Kw;
+        const colCols = N * Hout * Wout;
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const colBuf = device.createBuffer({ size: Math.max(16, K * colCols * 4), usage: S });
+        const gemmBuf = device.createBuffer({ size: Math.max(16, Cout * colCols * 4), usage: S });
+        const zeroBias = bias ? null : device.createBuffer({ size: Math.max(16, Cout * 4), usage: S });
+        const cleanup = [colBuf, gemmBuf];
+        if (zeroBias) {
+          cleanup.push(zeroBias);
+          if (typeof encoder.clearBuffer === "function") encoder.clearBuffer(zeroBias, 0, Math.max(16, Cout * 4));
+        }
+
+        cleanup.push(await this.encodeIm2Col(encoder, { N, Cin, Hin, Win, Cout, Kh, Kw, strideH, strideW, padH, padW, dilH, dilW, input, colOut: colBuf }));
+        cleanup.push(await wg.blas.encodeSgemm(encoder, { M: Cout, N: colCols, K, A: weight, B: colBuf, C: gemmBuf, alpha: 1.0, beta: 0.0 }));
+        cleanup.push(await this.encodeConvBiasAct(encoder, { N, Cin, Hin, Win, Cout, Hout, Wout, Kh, Kw, strideH, strideW, padH, padW, dilH, dilW, act, gemmOut: gemmBuf, bias: bias ?? zeroBias, output }));
+        return makeCompositeHandle(cleanup);
+      },
+
+      _packTrain({ p0 = 0, p1 = 0, p2 = 0, p3 = 0, p4 = 0, p5 = 0, p6 = 0, p7 = 0, f0 = 0, f1 = 0, f2 = 0, f3 = 0, p8 = 0, p9 = 0, p10 = 0, p11 = 0 }) {
+        const ab = new ArrayBuffer(64), dv = new DataView(ab);
+        dv.setUint32(0, p0, true); dv.setUint32(4, p1, true); dv.setUint32(8, p2, true); dv.setUint32(12, p3, true);
+        dv.setUint32(16, p4, true); dv.setUint32(20, p5, true); dv.setUint32(24, p6, true); dv.setUint32(28, p7, true);
+        dv.setFloat32(32, f0, true); dv.setFloat32(36, f1, true); dv.setFloat32(40, f2, true); dv.setFloat32(44, f3, true);
+        dv.setUint32(48, p8, true); dv.setUint32(52, p9, true); dv.setUint32(56, p10, true); dv.setUint32(60, p11, true);
+        return makeUniform(new Uint8Array(ab));
+      },
+
+      /** Exact LayerNorm (rmsOnly=false) or RMSNorm (rmsOnly=true) backward producing dX, dGamma, and dBeta! */
+      async encodeLayerNormBackward(encoder, { rows, cols, input, gamma, dY, dX, dGamma, dBeta, eps = 1e-5, rmsOnly = false }) {
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const statsBuf = device.createBuffer({ size: Math.max(16, rows * 8), usage: S });
+        const betaOut = dBeta ?? device.createBuffer({ size: Math.max(16, cols * 4), usage: S });
+        const pDx = await getPipeline("dnn", "dnn_training", "layernorm_backward_dx");
+        const pDgb = await getPipeline("dnn", "dnn_training", "layernorm_backward_dgb");
+        const u = this._packTrain({ p0: rows, p1: cols, p2: rmsOnly ? 1 : 0, f0: eps });
+
+        const bgDx = device.createBindGroup({
+          layout: pDx.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: input } },
+            { binding: 2, resource: { buffer: gamma } }, { binding: 3, resource: { buffer: dY } },
+            { binding: 7, resource: { buffer: dX } }, { binding: 8, resource: { buffer: statsBuf } },
+          ],
+        });
+        let pass = encoder.beginComputePass();
+        pass.setPipeline(pDx); pass.setBindGroup(0, bgDx); pass.dispatchWorkgroups(rows); pass.end();
+
+        const bgDgb = device.createBindGroup({
+          layout: pDgb.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: input } },
+            { binding: 2, resource: { buffer: dY } }, { binding: 3, resource: { buffer: statsBuf } },
+            { binding: 7, resource: { buffer: dGamma } }, { binding: 8, resource: { buffer: betaOut } },
+          ],
+        });
+        pass = encoder.beginComputePass();
+        pass.setPipeline(pDgb); pass.setBindGroup(0, bgDgb); pass.dispatchWorkgroups(cols); pass.end();
+
+        const cleanup = [u, statsBuf];
+        if (!dBeta) cleanup.push(betaOut);
+        return makeCompositeHandle(cleanup);
+      },
+
+      encodeRmsNormBackward(encoder, { rows, cols, input, gamma, dY, dX, dGamma, eps = 1e-5 }) {
+        return this.encodeLayerNormBackward(encoder, { rows, cols, input, gamma, dY, dX, dGamma, eps, rmsOnly: true });
+      },
+
+      /** Exact dual-output SwiGLU backward: `(gate, up, dY) -> (dGate, dUp)`. */
+      async encodeSwiGLUBackward(encoder, { n, gate, up, dY, dGate, dUp }) {
+        const pipe = await getPipeline("dnn", "dnn_training", "swiglu_backward");
+        const u = this._packTrain({ p0: n });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: gate } },
+            { binding: 2, resource: { buffer: up } }, { binding: 3, resource: { buffer: dY } },
+            { binding: 7, resource: { buffer: dGate } }, { binding: 8, resource: { buffer: dUp } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(n / 256)); pass.end();
+        return u;
+      },
+
+      /** Race-free gather-based 2D Pooling backward (`mode=0` MaxPool via argmax, `mode=1` AvgPool). */
+      async encodePool2dBackward(encoder, { N, C, Hin, Win, Kh = 2, Kw = 2, strideH = 2, strideW = 2, padH = 0, padW = 0, mode = 0, dY, argmax, dX }) {
+        const Hout = Math.floor((Hin + 2 * padH - Kh) / strideH) + 1;
+        const Wout = Math.floor((Win + 2 * padW - Kw) / strideW) + 1;
+        const pipe = await getPipeline("dnn", "dnn_training", "pool2d_backward");
+        const u = this._packTrain({ p0: N, p1: C, p2: Hin, p3: Win, p4: Hout, p5: Wout, p6: Kh, p7: Kw, p8: strideH, p9: strideW, p10: padH, p11: padW, f0: mode ? 1.0 : 0.0 });
+        const dummyArgmax = argmax ? null : device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: dY } },
+            { binding: 7, resource: { buffer: dX } }, { binding: 9, resource: { buffer: argmax ?? dummyArgmax } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil((N * C * Hin * Win) / 256));
+        pass.end();
+        return dummyArgmax ? makeCompositeHandle([u, dummyArgmax]) : u;
+      },
+
+      /** Exact Spatial BatchNorm2D Backward producing `(dX, dGamma, dBeta)`. */
+      async encodeBatchNorm2dBackward(encoder, { N, C, HW, input, dY, gamma, mean, variance, dX, dGamma, dBeta, eps = 1e-5 }) {
+        const pDgb = await getPipeline("dnn", "dnn_training", "batchnorm2d_backward_dgb");
+        const pDx = await getPipeline("dnn", "dnn_training", "batchnorm2d_backward_dx");
+        const u = this._packTrain({ p0: N, p1: C, p2: HW, f0: eps });
+
+        const bgDgb = device.createBindGroup({
+          layout: pDgb.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: input } },
+            { binding: 2, resource: { buffer: dY } }, { binding: 3, resource: { buffer: mean } },
+            { binding: 4, resource: { buffer: variance } }, { binding: 7, resource: { buffer: dGamma } },
+            { binding: 8, resource: { buffer: dBeta } },
+          ],
+        });
+        let pass = encoder.beginComputePass();
+        pass.setPipeline(pDgb); pass.setBindGroup(0, bgDgb); pass.dispatchWorkgroups(C); pass.end();
+
+        const bgDx = device.createBindGroup({
+          layout: pDx.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: input } },
+            { binding: 2, resource: { buffer: dY } }, { binding: 3, resource: { buffer: gamma } },
+            { binding: 4, resource: { buffer: mean } }, { binding: 5, resource: { buffer: variance } },
+            { binding: 6, resource: { buffer: dGamma } }, { binding: 7, resource: { buffer: dX } },
+            { binding: 10, resource: { buffer: dBeta } },
+          ],
+        });
+        pass = encoder.beginComputePass();
+        pass.setPipeline(pDx); pass.setBindGroup(0, bgDx); pass.dispatchWorkgroups(Math.ceil((N * C * HW) / 256)); pass.end();
+        return u;
+      },
+
+      /** Stateless Philox4x32-10 Inverted Dropout (identical call for forward & backward with same seed/offset!). */
+      async encodeDropout(encoder, { n, pDrop = 0.1, input, output, seed = 12345n, offset = 0 }) {
+        if (!(pDrop >= 0 && pDrop < 1)) throw new RangeError(`encodeDropout: pDrop must be in [0, 1) (got ${pDrop})`);
+        const pipe = await getPipeline("dnn", "dnn_training", "dropout_fwd_bwd");
+        const sBig = BigInt(seed);
+        const u = this._packTrain({
+          p0: n, p1: Number(sBig & 0xFFFFFFFFn), p2: Number((sBig >> 32n) & 0xFFFFFFFFn), p3: offset >>> 0, f0: pDrop,
+        });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: input } },
+            { binding: 7, resource: { buffer: output } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(Math.ceil(n / 4) / 256));
+        pass.end();
+        return u;
+      },
+
+      /**
+       * O(N)-VRAM FlashAttention-2 Backward Pass (zero float atomics, <= 10 KiB SMEM!).
+       * Supports D = 32 / 64 / 128, MHA / GQA / MQA, and full / upper-left / lower-right causal masking.
+       * Computes exact `(dQ, dK, dV)` from `(Q, K, V, O, dO, lse)`.
+       */
+      async encodeFlashAttentionBackward(encoder, opts) {
+        const {
+          batchHeads, seqQ, seqK = seqQ, headDim = 64, causal = true, causalAlign = "upper-left",
+          scale = 1.0 / Math.sqrt(headDim), numQHeads, numKvHeads, gqaRatio,
+          Q, K, V, O, dO, lse, dQ, dK, dV,
+        } = opts;
+        if (headDim !== 32 && headDim !== 64 && headDim !== 128) {
+          throw new RangeError(`encodeFlashAttentionBackward: unsupported headDim=${headDim} (supported: 32, 64, 128)`);
+        }
+        let causalMode = 0;
+        if (causal) {
+          if (causalAlign === "upper-left") causalMode = 1;
+          else if (causalAlign === "lower-right") causalMode = 2;
+          else throw new RangeError(`encodeFlashAttentionBackward: invalid causalAlign "${causalAlign}"`);
+        }
+        let effGqa = 1;
+        if (gqaRatio !== undefined) {
+          if (!Number.isInteger(gqaRatio) || gqaRatio < 1 || batchHeads % gqaRatio !== 0) {
+            throw new RangeError(`encodeFlashAttentionBackward: invalid gqaRatio=${gqaRatio}`);
+          }
+          effGqa = gqaRatio;
+        } else if (numKvHeads !== undefined) {
+          const qH = numQHeads ?? batchHeads;
+          if (!Number.isInteger(numKvHeads) || numKvHeads < 1 || qH % numKvHeads !== 0 || batchHeads % qH !== 0) {
+            throw new RangeError(`encodeFlashAttentionBackward: invalid GQA counts`);
+          }
+          effGqa = qH / numKvHeads;
+        }
+        const kvBatchHeads = batchHeads / effGqa;
+
+        const [pDq, pDkv] = await Promise.all([
+          getPipeline("dnn", "dnn_training", "fa2_bwd_dq"),
+          getPipeline("dnn", "dnn_training", "fa2_bwd_dkv"),
+        ]);
+        const u = this._packTrain({ p0: batchHeads, p1: seqQ, p2: seqK, p3: headDim, p4: causalMode, p5: effGqa, f0: scale });
+
+        const bgDq = device.createBindGroup({
+          layout: pDq.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: Q } },
+            { binding: 2, resource: { buffer: K } }, { binding: 3, resource: { buffer: V } },
+            { binding: 4, resource: { buffer: O } }, { binding: 5, resource: { buffer: dO } },
+            { binding: 6, resource: { buffer: lse } }, { binding: 7, resource: { buffer: dQ } },
+          ],
+        });
+        let pass = encoder.beginComputePass();
+        pass.setPipeline(pDq); pass.setBindGroup(0, bgDq);
+        pass.dispatchWorkgroups(Math.ceil(seqQ / 64), 1, batchHeads);
+        pass.end();
+
+        const bgDkv = device.createBindGroup({
+          layout: pDkv.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: Q } },
+            { binding: 2, resource: { buffer: K } }, { binding: 3, resource: { buffer: V } },
+            { binding: 4, resource: { buffer: O } }, { binding: 5, resource: { buffer: dO } },
+            { binding: 6, resource: { buffer: lse } }, { binding: 7, resource: { buffer: dK } },
+            { binding: 8, resource: { buffer: dV } },
+          ],
+        });
+        pass = encoder.beginComputePass();
+        pass.setPipeline(pDkv); pass.setBindGroup(0, bgDkv);
+        pass.dispatchWorkgroups(Math.ceil(seqK / 64), 1, kvBatchHeads);
+        pass.end();
+
+        return u;
+      },
     },
 
     /** Encode wgGRAPH (cuGraph parity: Frontier BFS, Weighted SSSP, PageRank, Connected Components, Triangle Count & Jaccard). */
@@ -2699,6 +4688,283 @@ export function createWgNum(device, options = {}) {
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nVerts / 256)); pass.end();
         return u;
+      },
+
+      _packGExt({ nVerts = 0, nnz = 0, paramU0 = 0, paramU1 = 0, alpha = 0.85, beta = 1.0 }) {
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, nVerts, true); dv.setUint32(4, nnz, true);
+        dv.setUint32(8, paramU0, true); dv.setUint32(12, paramU1, true);
+        dv.setFloat32(16, alpha, true); dv.setFloat32(20, beta, true);
+        dv.setFloat32(24, 0.0, true); dv.setFloat32(28, 0.0, true);
+        return makeUniform(new Uint8Array(ab));
+      },
+
+      /** GPU CSR Transpose (with optional `normalizeByOutDeg=true` to construct PageRank incoming-edge weights!). */
+      async encodeCsrTranspose(encoder, { nRows, nCols = nRows, nnz, rowPtr, colInd, vals, tRowPtr, tColInd, tVals, normalizeByOutDeg = false }) {
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const counts = device.createBuffer({ size: Math.max(16, (nCols + 1) * 4), usage: S });
+        const cursors = device.createBuffer({ size: Math.max(16, nCols * 4), usage: S });
+        const dummyVals = vals ? null : device.createBuffer({ size: Math.max(16, nnz * 4), usage: S });
+        if (typeof encoder.clearBuffer === "function") {
+          encoder.clearBuffer(counts, 0, (nCols + 1) * 4);
+          encoder.clearBuffer(cursors, 0, nCols * 4);
+        }
+        const pCnt = await getPipeline("graph", "graph_extended", "csr_transpose_count");
+        const pFill = await getPipeline("graph", "graph_extended", "csr_transpose_fill");
+        const uCnt = this._packGExt({ nVerts: nRows, nnz });
+        const uFill = this._packGExt({ nVerts: nRows, nnz, paramU0: normalizeByOutDeg ? 1 : 0 });
+
+        const bgCnt = device.createBindGroup({
+          layout: pCnt.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uCnt } }, { binding: 2, resource: { buffer: colInd } },
+            { binding: 7, resource: { buffer: counts } },
+          ],
+        });
+        let pass = encoder.beginComputePass();
+        pass.setPipeline(pCnt); pass.setBindGroup(0, bgCnt); pass.dispatchWorkgroups(Math.ceil(Math.max(nnz, 1) / 256)); pass.end();
+
+        const hScan = await wg.core.encodeExclusiveScan(encoder, { n: nCols + 1, input: counts, output: tRowPtr });
+
+        const bgFill = device.createBindGroup({
+          layout: pFill.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uFill } }, { binding: 1, resource: { buffer: rowPtr } },
+            { binding: 2, resource: { buffer: colInd } }, { binding: 3, resource: { buffer: vals ?? dummyVals } },
+            { binding: 5, resource: { buffer: tVals } }, { binding: 6, resource: { buffer: tColInd } },
+            { binding: 7, resource: { buffer: cursors } }, { binding: 8, resource: { buffer: tRowPtr } },
+          ],
+        });
+        pass = encoder.beginComputePass();
+        pass.setPipeline(pFill); pass.setBindGroup(0, bgFill); pass.dispatchWorkgroups(Math.ceil(nRows / 256)); pass.end();
+
+        const cleanup = [uCnt, uFill, hScan, counts, cursors];
+        if (dummyVals) cleanup.push(dummyVals);
+        return makeCompositeHandle(cleanup);
+      },
+
+      /** Parallel Label Propagation Community Detection (LPA) step. */
+      async encodeLpaStep(encoder, { nVerts, rowPtr, colInd, labelsIn, labelsOut, changed }) {
+        const pipe = await getPipeline("graph", "graph_extended", "lpa_step");
+        const u = this._packGExt({ nVerts });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: rowPtr } },
+            { binding: 2, resource: { buffer: colInd } }, { binding: 6, resource: { buffer: labelsOut } },
+            { binding: 7, resource: { buffer: changed } }, { binding: 8, resource: { buffer: labelsIn } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nVerts / 256)); pass.end();
+        return u;
+      },
+
+      /** Double-buffered parallel k-Core peeling step. */
+      async encodeKcoreStep(encoder, { nVerts, k, rowPtr, colInd, activeIn, activeOut, changed }) {
+        const pipe = await getPipeline("graph", "graph_extended", "kcore_peel_step");
+        const u = this._packGExt({ nVerts, paramU0: k });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: rowPtr } },
+            { binding: 2, resource: { buffer: colInd } }, { binding: 6, resource: { buffer: activeOut } },
+            { binding: 7, resource: { buffer: changed } }, { binding: 8, resource: { buffer: activeIn } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nVerts / 256)); pass.end();
+        return u;
+      },
+
+      /** Katz Centrality iteration: `c_out[v] = alpha * sum(w * c_in[nbr]) + beta`. */
+      async encodeKatzStep(encoder, { nVerts, alpha = 0.1, beta = 1.0, rowPtr, colInd, edgeW, cIn, cOut, weighted = false }) {
+        const pipe = await getPipeline("graph", "graph_extended", "katz_step");
+        const u = this._packGExt({ nVerts, paramU0: weighted ? 1 : 0, alpha, beta });
+        const wBuf = edgeW ?? cIn;
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: rowPtr } },
+            { binding: 2, resource: { buffer: colInd } }, { binding: 3, resource: { buffer: wBuf } },
+            { binding: 4, resource: { buffer: cIn } }, { binding: 5, resource: { buffer: cOut } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nVerts / 256)); pass.end();
+        return u;
+      },
+
+      /** Turnkey full GPU Breadth-First Search until convergence (returns `{ levels }`). */
+      async runBfs({ nVerts, source = 0, rowPtr, colInd, dist, parent, maxLevels = nVerts }) {
+        const initDist = new Uint32Array(nVerts).fill(0xFFFFFFFF);
+        initDist[source] = 0;
+        const initPar = new Uint32Array(nVerts).fill(0xFFFFFFFF);
+        initPar[source] = source;
+        device.queue.writeBuffer(dist, 0, initDist);
+        device.queue.writeBuffer(parent, 0, initPar);
+        const changed = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+        const rdChg = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        let levels = 0;
+        try {
+          for (let lv = 0; lv < maxLevels; lv++) {
+            const enc = device.createCommandEncoder({ label: "wgnum:runBfs" });
+            if (typeof enc.clearBuffer === "function") enc.clearBuffer(changed, 0, 4);
+            const h = await this.encodeBfsStep(enc, { nVerts, level: lv, rowPtr, colInd, dist, parent, changed });
+            enc.copyBufferToBuffer(changed, 0, rdChg, 0, 4);
+            device.queue.submit([enc.finish()]);
+            await rdChg.mapAsync(GPUMapMode.READ);
+            const chg = new Uint32Array(rdChg.getMappedRange().slice(0))[0];
+            rdChg.unmap();
+            h.destroy();
+            if (chg === 0) break;
+            levels++;
+          }
+          return { levels };
+        } finally {
+          changed.destroy(); rdChg.destroy();
+        }
+      },
+
+      /** Turnkey full GPU Weighted Single-Source Shortest Paths (non-negative weights, returns `{ iterations }`). */
+      async runSssp({ nVerts, source = 0, rowPtr, colInd, edgeW, dist, maxIters = nVerts }) {
+        const initDist = new Float32Array(nVerts).fill(Infinity);
+        initDist[source] = 0.0;
+        device.queue.writeBuffer(dist, 0, initDist);
+        const changed = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+        const rdChg = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        let iterations = 0;
+        try {
+          for (let it = 0; it < maxIters; it++) {
+            const enc = device.createCommandEncoder({ label: "wgnum:runSssp" });
+            if (typeof enc.clearBuffer === "function") enc.clearBuffer(changed, 0, 4);
+            const h = await this.encodeSsspStep(enc, { nVerts, rowPtr, colInd, edgeW, distU32: dist, changed });
+            enc.copyBufferToBuffer(changed, 0, rdChg, 0, 4);
+            device.queue.submit([enc.finish()]);
+            await rdChg.mapAsync(GPUMapMode.READ);
+            const chg = new Uint32Array(rdChg.getMappedRange().slice(0))[0];
+            rdChg.unmap();
+            h.destroy();
+            iterations++;
+            if (chg === 0) break;
+          }
+          return { iterations };
+        } finally {
+          changed.destroy(); rdChg.destroy();
+        }
+      },
+
+      /**
+       * Turnkey GPU PageRank orchestrator with automatic GPU dangling-sink handling!
+       * Pass `outRowPtr` (original outgoing CSR row pointers) to automatically collect & redistribute
+       * dangling-sink probability mass 100% on GPU (ZERO CPU readbacks per iteration!).
+       */
+      async runPageRank({ nVerts, inRowPtr, inColInd, inWeights, outRowPtr, rankOut, alpha = 0.85, maxIters = 50 }) {
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const rankA = device.createBuffer({ size: Math.max(16, nVerts * 4), usage: S });
+        const rankB = device.createBuffer({ size: Math.max(16, nVerts * 4), usage: S });
+        const initR = new Float32Array(nVerts).fill(1.0 / nVerts);
+        device.queue.writeBuffer(rankA, 0, initR);
+
+        const handles = [];
+        let partBuf = null, infoBuf = null;
+        try {
+          const enc = device.createCommandEncoder({ label: "wgnum:runPageRank" });
+          if (outRowPtr) {
+            const wgD = Math.min(256, Math.max(1, Math.ceil(nVerts / 256)));
+            partBuf = device.createBuffer({ size: wgD * 8, usage: S });
+            infoBuf = device.createBuffer({ size: 16, usage: S });
+            const [pSum, pFin, pPull] = await Promise.all([
+              getPipeline("graph", "graph_extended", "pagerank_dangling_sum"),
+              getPipeline("graph", "graph_extended", "pagerank_dangling_finalize"),
+              getPipeline("graph", "graph_extended", "pagerank_pull_dangling"),
+            ]);
+            const uSum = this._packGExt({ nVerts, alpha });
+            const uFin = this._packGExt({ nVerts, paramU0: wgD, alpha });
+            handles.push(uSum, uFin);
+
+            for (let it = 0; it < maxIters; it++) {
+              const rIn = (it & 1) === 0 ? rankA : rankB;
+              const rOut = (it & 1) === 0 ? rankB : rankA;
+              const bgSum = device.createBindGroup({
+                layout: pSum.getBindGroupLayout(0),
+                entries: [
+                  { binding: 0, resource: { buffer: uSum } }, { binding: 1, resource: { buffer: outRowPtr } },
+                  { binding: 3, resource: { buffer: rIn } }, { binding: 5, resource: { buffer: partBuf } },
+                ],
+              });
+              let pass = enc.beginComputePass();
+              pass.setPipeline(pSum); pass.setBindGroup(0, bgSum); pass.dispatchWorkgroups(wgD); pass.end();
+
+              const bgFin = device.createBindGroup({
+                layout: pFin.getBindGroupLayout(0),
+                entries: [
+                  { binding: 0, resource: { buffer: uFin } }, { binding: 3, resource: { buffer: partBuf } },
+                  { binding: 5, resource: { buffer: infoBuf } },
+                ],
+              });
+              pass = enc.beginComputePass();
+              pass.setPipeline(pFin); pass.setBindGroup(0, bgFin); pass.dispatchWorkgroups(1); pass.end();
+
+              const bgPull = device.createBindGroup({
+                layout: pPull.getBindGroupLayout(0),
+                entries: [
+                  { binding: 0, resource: { buffer: uSum } }, { binding: 1, resource: { buffer: inRowPtr } },
+                  { binding: 2, resource: { buffer: inColInd } }, { binding: 3, resource: { buffer: inWeights } },
+                  { binding: 4, resource: { buffer: rIn } }, { binding: 5, resource: { buffer: rOut } },
+                  { binding: 8, resource: { buffer: infoBuf } },
+                ],
+              });
+              pass = enc.beginComputePass();
+              pass.setPipeline(pPull); pass.setBindGroup(0, bgPull); pass.dispatchWorkgroups(Math.ceil(nVerts / 256)); pass.end();
+            }
+          } else {
+            for (let it = 0; it < maxIters; it++) {
+              const rIn = (it & 1) === 0 ? rankA : rankB;
+              const rOut = (it & 1) === 0 ? rankB : rankA;
+              handles.push(await this.encodePageRankStep(enc, {
+                nVerts, alpha, rowPtr: inRowPtr, colInd: inColInd, edgeW: inWeights, rankIn: rIn, rankOut: rOut,
+              }));
+            }
+          }
+          const finalSrc = (maxIters & 1) === 0 ? rankA : rankB;
+          enc.copyBufferToBuffer(finalSrc, 0, rankOut, 0, nVerts * 4);
+          device.queue.submit([enc.finish()]);
+          await device.queue.onSubmittedWorkDone();
+          return { iterations: maxIters };
+        } finally {
+          for (const h of handles) h?.destroy?.();
+          [rankA, rankB, partBuf, infoBuf].forEach((b) => b?.destroy?.());
+        }
+      },
+
+      /** Turnkey Shiloach-Vishkin GPU Connected Components until convergence (returns `{ iterations }`). */
+      async runConnectedComponents({ nVerts, rowPtr, colInd, parent, maxIters = 64 }) {
+        const initP = new Uint32Array(nVerts);
+        for (let i = 0; i < nVerts; i++) initP[i] = i;
+        device.queue.writeBuffer(parent, 0, initP);
+        const changed = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+        const rdChg = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        let iterations = 0;
+        try {
+          for (let it = 0; it < maxIters; it++) {
+            const enc = device.createCommandEncoder({ label: "wgnum:runConnectedComponents" });
+            if (typeof enc.clearBuffer === "function") enc.clearBuffer(changed, 0, 4);
+            const h1 = await this.encodeCcHook(enc, { nVerts, rowPtr, colInd, parent, changed });
+            const h2 = await this.encodeCcCompress(enc, { nVerts, parent });
+            enc.copyBufferToBuffer(changed, 0, rdChg, 0, 4);
+            device.queue.submit([enc.finish()]);
+            await rdChg.mapAsync(GPUMapMode.READ);
+            const chg = new Uint32Array(rdChg.getMappedRange().slice(0))[0];
+            rdChg.unmap();
+            h1.destroy(); h2.destroy();
+            iterations++;
+            if (chg === 0) break;
+          }
+          return { iterations };
+        } finally {
+          changed.destroy(); rdChg.destroy();
+        }
       },
     },
 
@@ -2870,6 +5136,164 @@ export function createWgNum(device, options = {}) {
         pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nPts / 256)); pass.end();
         return u;
       },
+
+      _packSpExt({ p0 = 0, p1 = 0, p2 = 0, p3 = 0, f0 = 0 }) {
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, p0, true); dv.setUint32(4, p1, true); dv.setUint32(8, p2, true); dv.setUint32(12, p3, true);
+        dv.setFloat32(16, f0, true);
+        return makeUniform(new Uint8Array(ab));
+      },
+
+      /**
+       * Turnkey 1-call Karras (2012) LBVH Builder:
+       * Morton3D -> 30-bit Radix Sort KV -> Reorder & Init Leaves -> Karras Build -> Race-Free Double-Buffered Refit!
+       */
+      async buildLbvh(encoder, { nPts, ptsIn, bboxMin = [0, 0, 0], bboxMax = [1, 1, 1], keysOut, valsOut, ptsSorted, nodes, waves }) {
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const kBuf = keysOut ?? device.createBuffer({ size: Math.max(16, nPts * 4), usage: S });
+        const vBuf = valsOut ?? device.createBuffer({ size: Math.max(16, nPts * 4), usage: S });
+        const kTmp = device.createBuffer({ size: Math.max(16, nPts * 4), usage: S });
+        const vTmp = device.createBuffer({ size: Math.max(16, nPts * 4), usage: S });
+        const pSort = ptsSorted ?? device.createBuffer({ size: Math.max(16, nPts * 16), usage: S });
+        const cleanup = [kTmp, vTmp];
+        if (!keysOut) cleanup.push(kBuf);
+        if (!valsOut) cleanup.push(vBuf);
+        if (!ptsSorted) cleanup.push(pSort);
+
+        cleanup.push(await this.encodeMorton3D(encoder, { nPts, bboxMin, bboxMax, ptsIn, keysOut: kBuf, valsOut: vBuf }));
+        cleanup.push(await wg.core.encodeRadixSortKV(encoder, { n: nPts, keysIn: kBuf, valsIn: vBuf, keysTmp: kTmp, valsTmp: vTmp, bits: 30 }));
+        cleanup.push(await this.encodeReorderInitLeaves(encoder, { nPts, ptsIn, sortedIdx: vBuf, ptsSorted: pSort, nodes }));
+        cleanup.push(await this.encodeLbvhBuild(encoder, { nPts, sortedKeys: kBuf, nodes }));
+        cleanup.push(await this.encodeLbvhRefitWaves(encoder, { nPts, nodes, waves }));
+        return makeCompositeHandle(cleanup);
+      },
+
+      /** Pass 2 of fixed-radius CSR neighbor-list extraction (writes `nbrIdx` & `nbrD2` using scanned `offsets`). */
+      async encodeLbvhRadiusFill(encoder, { nPts, nQueries = nPts, radius, nodes, queries, offsets, maxOut, nbrIdx, nbrD2 }) {
+        const pipe = await getPipeline("spatial", "spatial_extended", "lbvh_radius_fill");
+        const u = this._packSpExt({ p0: nPts, p1: nQueries, p3: maxOut, f0: radius * radius });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: nodes } },
+            { binding: 2, resource: { buffer: queries } }, { binding: 3, resource: { buffer: offsets } },
+            { binding: 7, resource: { buffer: nbrIdx } }, { binding: 8, resource: { buffer: nbrD2 } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nQueries / 256)); pass.end();
+        return u;
+      },
+
+      /**
+       * Turnkey exact fixed-radius CSR neighbor-list query (Baysor / SPH / molecular cutoffs!).
+       * Runs `lbvh_radius_count -> exclusive scan -> allocate exact CSR -> lbvh_radius_fill`.
+       * Returns `{ offsets, nbrIdx, nbrD2, totalEdges }` (caller destroys returned buffers).
+       */
+      async queryRadiusLists({ nPts, nQueries = nPts, radius, nodes, queries }) {
+        const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const counts = device.createBuffer({ size: Math.max(16, (nQueries + 1) * 4), usage: S });
+        const offsets = device.createBuffer({ size: Math.max(16, (nQueries + 1) * 4), usage: S });
+        const rdTot = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        let h1 = null, h2 = null, h3 = null;
+        try {
+          const enc1 = device.createCommandEncoder({ label: "wgnum:queryRadiusLists_count" });
+          if (typeof enc1.clearBuffer === "function") enc1.clearBuffer(counts, 0, (nQueries + 1) * 4);
+          h1 = await this.encodeLbvhRadiusCount(enc1, { nPts, nQueries, radius, nodes, queries, countsOut: counts });
+          h2 = await wg.core.encodeExclusiveScan(enc1, { n: nQueries + 1, input: counts, output: offsets });
+          enc1.copyBufferToBuffer(offsets, nQueries * 4, rdTot, 0, 4);
+          device.queue.submit([enc1.finish()]);
+
+          await rdTot.mapAsync(GPUMapMode.READ);
+          const totalEdges = new Uint32Array(rdTot.getMappedRange().slice(0))[0];
+          rdTot.unmap();
+
+          const nbrIdx = device.createBuffer({ size: Math.max(16, totalEdges * 4), usage: S });
+          const nbrD2 = device.createBuffer({ size: Math.max(16, totalEdges * 4), usage: S });
+          if (totalEdges > 0) {
+            const enc2 = device.createCommandEncoder({ label: "wgnum:queryRadiusLists_fill" });
+            h3 = await this.encodeLbvhRadiusFill(enc2, { nPts, nQueries, radius, nodes, queries, offsets, maxOut: totalEdges, nbrIdx, nbrD2 });
+            device.queue.submit([enc2.finish()]);
+            await device.queue.onSubmittedWorkDone();
+          }
+          return { offsets, nbrIdx, nbrD2, totalEdges };
+        } finally {
+          [h1, h2, h3, counts, rdTot].forEach((b) => b?.destroy?.());
+        }
+      },
+
+      /** Exact priority-order LBVH k-NN for `k = 1..32`! */
+      async encodeLbvhKnn32(encoder, { nPts, nQueries = nPts, kNn = 16, nodes, queries, knnIdx, knnD2 }) {
+        if (!Number.isInteger(kNn) || kNn < 1 || kNn > 32) {
+          throw new RangeError(`encodeLbvhKnn32: kNn must be in 1..32 (got ${kNn})`);
+        }
+        const pipe = await getPipeline("spatial", "spatial_extended", "lbvh_knn32_query");
+        const u = this._packSpExt({ p0: nPts, p1: nQueries, p2: kNn });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: nodes } },
+            { binding: 2, resource: { buffer: queries } }, { binding: 7, resource: { buffer: knnIdx } },
+            { binding: 8, resource: { buffer: knnD2 } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nQueries / 256)); pass.end();
+        return u;
+      },
+
+      /** Exact high-dimensional Euclidean k-NN (`dim = 1..128`, `kNn = 1..32`) for Gaia 5D/6D & embeddings! */
+      async encodeKnnNd(encoder, { nPts, nQueries = nPts, dim, kNn = 8, refPts, queryPts, knnIdx, knnD2 }) {
+        if (!Number.isInteger(dim) || dim < 1 || dim > 128) throw new RangeError(`encodeKnnNd: dim must be in 1..128 (got ${dim})`);
+        if (!Number.isInteger(kNn) || kNn < 1 || kNn > 32) throw new RangeError(`encodeKnnNd: kNn must be in 1..32 (got ${kNn})`);
+        const pipe = await getPipeline("spatial", "spatial_extended", "knn_nd_exact");
+        const u = this._packSpExt({ p0: nPts, p1: nQueries, p2: kNn, p3: dim });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 5, resource: { buffer: refPts } },
+            { binding: 6, resource: { buffer: queryPts } }, { binding: 7, resource: { buffer: knnIdx } },
+            { binding: 8, resource: { buffer: knnD2 } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nQueries / 256)); pass.end();
+        return u;
+      },
+
+      /** Multi-polygon with holes point-in-polygon (even-odd parity across CSR rings per polygon). */
+      async encodePointInMultiPolygon(encoder, { nPts, nPolys, pts, verts, polyRingOff, ringVertOff, outU32 }) {
+        const pipe = await getPipeline("spatial", "spatial_extended", "point_in_multipolygon");
+        const u = this._packSpExt({ p0: nPts, p1: nPolys });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 3, resource: { buffer: polyRingOff } },
+            { binding: 4, resource: { buffer: ringVertOff } }, { binding: 5, resource: { buffer: pts } },
+            { binding: 6, resource: { buffer: verts } }, { binding: 7, resource: { buffer: outU32 } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nPts / 256)); pass.end();
+        return u;
+      },
+
+      /** True ellipsoidal WGS-84 Vincenty inverse geodesic distance (km, `a=6378.137, f=1/298.257223563`). */
+      async encodeWgs84VincentyKm(encoder, { nPts, ptsA, ptsB, outF32 }) {
+        const pipe = await getPipeline("spatial", "spatial_extended", "wgs84_vincenty_km");
+        const u = this._packSpExt({ p0: nPts });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 5, resource: { buffer: ptsA } },
+            { binding: 6, resource: { buffer: ptsB } }, { binding: 8, resource: { buffer: outF32 } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nPts / 256)); pass.end();
+        return u;
+      },
     },
   };
+  return wg;
 }

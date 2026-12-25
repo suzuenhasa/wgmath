@@ -22,10 +22,10 @@ struct QrTwParams {
 @group(0) @binding(3) var<storage, read> A: array<f32>;       // global matrix (read-only!)
 @group(0) @binding(4) var<storage, read_write> W_panel: array<f32>; // 32 x rem contiguous!
 
-var<workgroup> Ts: array<f32, 1024>;   // 32 x 32
-var<workgroup> Vs: array<f32, 1056>;   // 32 x 33 (block of 32 rows of V)
-var<workgroup> As: array<f32, 1056>;   // 32 x 33 (block of 32 rows x 32 cols of A_22)
-var<workgroup> Zs: array<f32, 1056>;   // 32 x 33 accumulated V^T * A_22
+var<workgroup> Ts: array<f32, 1024>;   // 32 x 32 (4 KB)
+var<workgroup> Vs: array<f32, 1024>;   // 32 x 32 (4 KB)
+var<workgroup> As: array<f32, 1024>;   // 32 x 32 (4 KB)
+var<workgroup> Zs: array<f32, 1024>;   // 32 x 32 (4 KB -> exact 16,384 B WebGPU baseline!)
 
 @compute @workgroup_size(32, 8)
 fn main(
@@ -59,15 +59,15 @@ fn main(
             let gr = k0 + lr;
             let vv = select(0.0, V_panel[gr * 32u + tx], gr < rows);
             let av = select(0.0, A[offA + gr * ldA + gcol], gr < rows && valid_col);
-            Vs[lr * 33u + tx] = vv;
-            As[lr * 33u + tx] = av;
+            Vs[lr * 32u + tx] = vv;
+            As[lr * 32u + tx] = av;
         }
         workgroupBarrier();
 
         // Accumulate Z[r, tx] += sum_{k=0..31} V[k0+k, r] * A[k0+k, gcol]
         for (var k = 0u; k < 32u; k = k + 1u) {
-            let ak = As[k * 33u + tx];
-            let vb = k * 33u;
+            let ak = As[k * 32u + tx];
+            let vb = k * 32u;
             z0 = fma(Vs[vb + r0], ak, z0);
             z1 = fma(Vs[vb + r1], ak, z1);
             z2 = fma(Vs[vb + r2], ak, z2);
@@ -77,10 +77,10 @@ fn main(
     }
 
     // Store Z into SMEM
-    Zs[r0 * 33u + tx] = z0;
-    Zs[r1 * 33u + tx] = z1;
-    Zs[r2 * 33u + tx] = z2;
-    Zs[r3 * 33u + tx] = z3;
+    Zs[r0 * 32u + tx] = z0;
+    Zs[r1 * 32u + tx] = z1;
+    Zs[r2 * 32u + tx] = z2;
+    Zs[r3 * 32u + tx] = z3;
     workgroupBarrier();
 
     // Compute W = T^T * Z (T is upper triangular -> T^T is lower triangular: k = 0..r!)
@@ -90,7 +90,7 @@ fn main(
             let r = r_arr[p];
             var acc = 0.0;
             for (var k = 0u; k <= r; k = k + 1u) {
-                acc = fma(Ts[k * 32u + r], Zs[k * 33u + tx], acc);
+                acc = fma(Ts[k * 32u + r], Zs[k * 32u + tx], acc);
             }
             W_panel[r * rem + gcol] = acc;
         }
