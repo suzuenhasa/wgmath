@@ -42,7 +42,7 @@ Host helpers included in both `sdk/` and `rust/`: `f64ToDf64` / `packDf64Array` 
 bun run web/server.ts
 ```
 - `http://localhost:8787/verify.html` — **1-click cross-vendor verification page**: runs independent FP64-checked tests across all 10 pillars + strict `16 KiB` baseline device portability and exports a shareable JSON hardware/accuracy report
-- `http://localhost:8787/examples/` — 10 standalone HTML examples (4 CPU-to-GPU tutorials and 6 interactive 3D/physics demos: spectral ocean, spectral prism/diamond ray tracer, 65K galaxy collision, volumetric clouds, 32K starling murmuration, 24K SPH liquid tank)
+- `http://localhost:8787/examples/` — 11 standalone HTML examples (4 CPU-to-GPU tutorials and 7 interactive 3D/physics demos: spectral ocean, spectral prism/diamond ray tracer, 65K galaxy collision, volumetric clouds, 32K starling murmuration, 24K SPH liquid tank, and 131K Drucker–Prager wet sandcastle & crashing ocean surf)
 - `http://localhost:8787/` — M0–M6 interactive demos and benchmark suite
 - `http://localhost:8787/m7_m10.html` — M7–M10 verification and benchmark suite
 
@@ -174,7 +174,7 @@ Measured on one NVIDIA RTX 2070 (Turing, SM75) using WebGPU `timestamp-query` me
 - [`docs/THINKING_IN_GPU.md`](docs/THINKING_IN_GPU.md) — Patterns for restructuring CPU scientific loops (AoS→SoA batching, selective `df64`, `SELL-32`, level-sets, low-rank subspace solvers, VRAM residency).
 - [`docs/THREEJS_INTEGRATION.md`](docs/THREEJS_INTEGRATION.md) — Sharing a `GPUDevice` and storage buffers/textures with `Three.js` `WebGPURenderer`.
 - [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) — SDK encoders, Rust helpers, and shader catalog.
-- [`examples/index.html`](examples/index.html) — 10 standalone runnable browser examples.
+- [`examples/index.html`](examples/index.html) — 11 standalone runnable browser examples.
 - [`THE_WEBGPU_JOURNEY.md`](THE_WEBGPU_JOURNEY.md) — Full M0–M10 benchmark notes and architecture log.
 
 ## Repository layout
@@ -186,7 +186,7 @@ Measured on one NVIDIA RTX 2070 (Turing, SM75) using WebGPU `timestamp-query` me
 ├── shaders/                # 78 pure-WGSL shaders (core, blas, solver, sparse, fft, rand, tensor, dnn, graph, spatial, demos)
 ├── sdk/                    # Zero-dependency JS/TS SDK and tests
 ├── rust/                   # Native Rust wgpu crate sharing ../shaders + naga validation tests
-├── examples/               # 10 standalone runnable HTML/JS examples
+├── examples/               # 11 standalone runnable HTML/JS examples
 ├── web/                    # Local Bun server and interactive benchmark/demo pages
 └── benchmarks/             # CUDA oracle benchmarks and recorded RTX 2070 WebGPU JSON outputs
 ```
