@@ -265,6 +265,14 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       alphaRe?: number; alphaIm?: number; betaRe?: number; betaIm?: number;
       ldA?: number; ldB?: number; ldC?: number;
     }): Promise<GPUBuffer>;
+    encodeQ4Linear(encoder: GPUCommandEncoder, args: {
+      M: number; N: number; K: number; X: GPUBuffer; qweight: GPUBuffer; scales: GPUBuffer; Y: GPUBuffer;
+      addResidual?: boolean; outStride?: number; outColOff?: number; xRowOff?: number;
+    }): Promise<GPUBuffer>;
+    encodeQ4Embed(encoder: GPUCommandEncoder, args: {
+      M: number; N: number; K: number; tokenIds: GPUBuffer; qweight: GPUBuffer; scales: GPUBuffer; Y: GPUBuffer;
+      rowOffset?: number;
+    }): Promise<GPUBuffer>;
   };
   solver: {
     encodePolar3x3Batched(encoder: GPUCommandEncoder, args: {
@@ -605,6 +613,7 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       batchHeads: number;
       seqQ: number;
       seqK?: number;
+      kvStride?: number;
       headDim?: 32 | 64 | 128;
       causal?: boolean;
       causalAlign?: "upper-left" | "lower-right";
@@ -654,6 +663,21 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       numQHeads?: number; numKvHeads?: number; gqaRatio?: number;
       Q: GPUBuffer; K: GPUBuffer; V: GPUBuffer; O: GPUBuffer; dO: GPUBuffer; lse: GPUBuffer;
       dQ: GPUBuffer; dK: GPUBuffer; dV: GPUBuffer;
+    }): Promise<GPUBuffer>;
+    encodeRopeKv(encoder: GPUCommandEncoder, args: {
+      seqLen: number; posOffset?: number; maxSeq: number;
+      numQHeads: number; numKvHeads: number; headDim: number; ropeTheta?: number;
+      qIn: GPUBuffer; kIn: GPUBuffer; vIn: GPUBuffer;
+      qOut: GPUBuffer; kCache: GPUBuffer; vCache: GPUBuffer;
+    }): Promise<GPUBuffer>;
+    encodeHeadMerge(encoder: GPUCommandEncoder, args: {
+      seqLen: number; numQHeads: number; headDim: number; input: GPUBuffer; output: GPUBuffer;
+    }): Promise<GPUBuffer>;
+    encodeApplyRepPenalty(encoder: GPUCommandEncoder, args: {
+      nSeen: number; vocabSize: number; penalty?: number; seenIds: GPUBuffer; logits: GPUBuffer;
+    }): Promise<DestroyableHandle>;
+    encodeLogitArgmax(encoder: GPUCommandEncoder, args: {
+      vocabSize: number; numBuckets?: number; logits: GPUBuffer; outPairs: GPUBuffer;
     }): Promise<GPUBuffer>;
   };
   graph: {

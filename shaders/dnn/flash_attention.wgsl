@@ -29,7 +29,7 @@ struct FlashAttnParams {
   causal_mode: u32, // 0 = full, 1 = upper-left (k <= q), 2 = lower-right (k <= q + seq_k - seq_q)
   scale: f32,       // 1 / sqrt(D)
   gqa_ratio: u32,   // max(H_q / H_kv, 1); 0 or 1 = standard MHA
-  _p1: u32,
+  kv_stride: u32,   // KV-cache stride per head (0 => seq_k, for zero-copy KV-cache!)
   _p2: u32,
 }
 
@@ -41,7 +41,9 @@ struct FlashAttnParams {
 @group(0) @binding(5) var<storage, read_write> Lse: array<f32>;
 
 var<workgroup> Ks: array<vec4<f32>, 256>; // 4 KB (16x8 for D=32, 16x16 for D=64, 8x32 for D=128)
-var<workgroup> Vs: array<vec4<f32>, 256>; // 4 KB (8 KB total SMEM across entire module!)
+var<workgroup> Vs: array<vec4<f32>, 256>; // 4 KB
+var<workgroup> sm_m: array<f32, 64>;      // 256 B (decode parallel softmax merge)
+var<workgroup> sm_l: array<f32, 64>;      // 256 B (8.5 KB total SMEM < 16 KiB!)
 
 fn visible_k_count(q_idx: u32) -> u32 {
   if (fp.causal_mode == 0u) {
@@ -64,8 +66,9 @@ fn run_fa2_d32(wgid: vec3<u32>, lid: vec3<u32>) -> f32 {
 
   let gqa = max(fp.gqa_ratio, 1u);
   let kv_bh = bh / gqa;
+  let kv_s = select(fp.kv_stride, fp.seq_k, fp.kv_stride == 0u);
   let q_base = (bh * fp.seq_q + min(q_idx, fp.seq_q - 1u)) * 8u;
-  let kv_bh_base = kv_bh * fp.seq_k * 8u;
+  let kv_bh_base = kv_bh * kv_s * 8u;
 
   let z4 = vec4<f32>(0.0);
   var q0 = mat4x4<f32>(z4, z4, z4, z4);
@@ -163,8 +166,9 @@ fn run_fa2_d64(wgid: vec3<u32>, lid: vec3<u32>) -> f32 {
 
   let gqa = max(fp.gqa_ratio, 1u);
   let kv_bh = bh / gqa;
+  let kv_s = select(fp.kv_stride, fp.seq_k, fp.kv_stride == 0u);
   let q_base = (bh * fp.seq_q + min(q_idx, fp.seq_q - 1u)) * 16u;
-  let kv_bh_base = kv_bh * fp.seq_k * 16u;
+  let kv_bh_base = kv_bh * kv_s * 16u;
 
   let z4 = vec4<f32>(0.0);
   var q0 = mat4x4<f32>(z4, z4, z4, z4);
@@ -283,8 +287,9 @@ fn run_fa2_d128(wgid: vec3<u32>, lid: vec3<u32>) -> f32 {
 
   let gqa = max(fp.gqa_ratio, 1u);
   let kv_bh = bh / gqa;
+  let kv_s = select(fp.kv_stride, fp.seq_k, fp.kv_stride == 0u);
   let q_base = (bh * fp.seq_q + min(q_idx, fp.seq_q - 1u)) * 32u;
-  let kv_bh_base = kv_bh * fp.seq_k * 32u;
+  let kv_bh_base = kv_bh * kv_s * 32u;
   let sc = fp.scale;
 
   let z4 = vec4<f32>(0.0);
@@ -462,4 +467,239 @@ fn fa2_d128_lse(@builtin(workgroup_id) wgid: vec3<u32>, @builtin(local_invocatio
   let lse = run_fa2_d128(wgid, lid);
   let q_idx = wgid.x * 64u + lid.x;
   if (q_idx < fp.seq_q) { Lse[wgid.z * fp.seq_q + q_idx] = lse; }
+}
+
+// ---------------- Parallel Single-Query FlashDecoding (seq_q == 1) ----------------
+// All 64 threads per head split across seq_k in parallel -> 64x faster KV-cache decode!
+
+fn reduce_decode_chunk4(tid: u32, v: mat4x4<f32>, inv_l: f32, out_off: u32) {
+  Ks[tid * 4u + 0u] = v[0];
+  Ks[tid * 4u + 1u] = v[1];
+  Ks[tid * 4u + 2u] = v[2];
+  Ks[tid * 4u + 3u] = v[3];
+  workgroupBarrier();
+  var stride: u32 = 32u;
+  loop {
+    if (stride == 0u) { break; }
+    if (tid < stride) {
+      let dst = tid * 4u;
+      let src = (tid + stride) * 4u;
+      Ks[dst + 0u] = Ks[dst + 0u] + Ks[src + 0u];
+      Ks[dst + 1u] = Ks[dst + 1u] + Ks[src + 1u];
+      Ks[dst + 2u] = Ks[dst + 2u] + Ks[src + 2u];
+      Ks[dst + 3u] = Ks[dst + 3u] + Ks[src + 3u];
+    }
+    workgroupBarrier();
+    stride = stride >> 1u;
+  }
+  if (tid == 0u) {
+    O[out_off + 0u] = Ks[0u] * inv_l;
+    O[out_off + 1u] = Ks[1u] * inv_l;
+    O[out_off + 2u] = Ks[2u] * inv_l;
+    O[out_off + 3u] = Ks[3u] * inv_l;
+  }
+  workgroupBarrier();
+}
+
+fn reduce_decode_ml(tid: u32, m_in: f32, l_in: f32) -> vec2<f32> {
+  sm_m[tid] = m_in;
+  workgroupBarrier();
+  var stride: u32 = 32u;
+  loop {
+    if (stride == 0u) { break; }
+    if (tid < stride) { sm_m[tid] = max(sm_m[tid], sm_m[tid + stride]); }
+    workgroupBarrier();
+    stride = stride >> 1u;
+  }
+  let m_glob = sm_m[0];
+  let scale_t = select(0.0, exp(m_in - m_glob), l_in > 0.0);
+  sm_l[tid] = l_in * scale_t;
+  workgroupBarrier();
+  stride = 32u;
+  loop {
+    if (stride == 0u) { break; }
+    if (tid < stride) { sm_l[tid] = sm_l[tid] + sm_l[tid + stride]; }
+    workgroupBarrier();
+    stride = stride >> 1u;
+  }
+  let l_glob = sm_l[0];
+  let inv_l = select(0.0, 1.0 / l_glob, l_glob > 0.0);
+  return vec2<f32>(scale_t, inv_l);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn fa2_d32_decode(@builtin(workgroup_id) wgid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+  let bh = wgid.z;
+  if (bh >= fp.batch_heads) { return; }
+  let tid = lid.x;
+  let gqa = max(fp.gqa_ratio, 1u);
+  let kv_bh = bh / gqa;
+  let kv_s = select(fp.kv_stride, fp.seq_k, fp.kv_stride == 0u);
+  let q_base = bh * 8u;
+  let kv_base = kv_bh * kv_s * 8u;
+  let sc = fp.scale;
+  let vis_k = visible_k_count(0u);
+
+  let q0 = mat4x4<f32>(Q[q_base + 0u] * sc, Q[q_base + 1u] * sc, Q[q_base + 2u] * sc, Q[q_base + 3u] * sc);
+  let q1 = mat4x4<f32>(Q[q_base + 4u] * sc, Q[q_base + 5u] * sc, Q[q_base + 6u] * sc, Q[q_base + 7u] * sc);
+
+  let z4 = vec4<f32>(0.0);
+  var o0 = mat4x4<f32>(z4, z4, z4, z4);
+  var o1 = mat4x4<f32>(z4, z4, z4, z4);
+  var m_i: f32 = -3.402823e38;
+  var l_i: f32 = 0.0;
+
+  for (var k: u32 = tid; k < vis_k; k = k + 64u) {
+    let kb = kv_base + k * 8u;
+    let s =
+      (dot(q0[0], K[kb + 0u]) + dot(q0[1], K[kb + 1u]) + dot(q0[2], K[kb + 2u]) + dot(q0[3], K[kb + 3u])) +
+      (dot(q1[0], K[kb + 4u]) + dot(q1[1], K[kb + 5u]) + dot(q1[2], K[kb + 6u]) + dot(q1[3], K[kb + 7u]));
+    let m_new = max(m_i, s);
+    let alpha = select(0.0, exp(m_i - m_new), l_i > 0.0);
+    let p = exp(s - m_new);
+    let vp = vec4<f32>(p);
+    o0 = o0 * alpha; o1 = o1 * alpha;
+    o0[0] = fma(V[kb + 0u], vp, o0[0]); o0[1] = fma(V[kb + 1u], vp, o0[1]);
+    o0[2] = fma(V[kb + 2u], vp, o0[2]); o0[3] = fma(V[kb + 3u], vp, o0[3]);
+    o1[0] = fma(V[kb + 4u], vp, o1[0]); o1[1] = fma(V[kb + 5u], vp, o1[1]);
+    o1[2] = fma(V[kb + 6u], vp, o1[2]); o1[3] = fma(V[kb + 7u], vp, o1[3]);
+    l_i = l_i * alpha + p;
+    m_i = m_new;
+  }
+
+  let ml = reduce_decode_ml(tid, m_i, l_i);
+  reduce_decode_chunk4(tid, o0 * ml.x, ml.y, q_base + 0u);
+  reduce_decode_chunk4(tid, o1 * ml.x, ml.y, q_base + 4u);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn fa2_d64_decode(@builtin(workgroup_id) wgid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+  let bh = wgid.z;
+  if (bh >= fp.batch_heads) { return; }
+  let tid = lid.x;
+  let gqa = max(fp.gqa_ratio, 1u);
+  let kv_bh = bh / gqa;
+  let kv_s = select(fp.kv_stride, fp.seq_k, fp.kv_stride == 0u);
+  let q_base = bh * 16u;
+  let kv_base = kv_bh * kv_s * 16u;
+  let sc = fp.scale;
+  let vis_k = visible_k_count(0u);
+
+  let q0 = mat4x4<f32>(Q[q_base + 0u] * sc,  Q[q_base + 1u] * sc,  Q[q_base + 2u] * sc,  Q[q_base + 3u] * sc);
+  let q1 = mat4x4<f32>(Q[q_base + 4u] * sc,  Q[q_base + 5u] * sc,  Q[q_base + 6u] * sc,  Q[q_base + 7u] * sc);
+  let q2 = mat4x4<f32>(Q[q_base + 8u] * sc,  Q[q_base + 9u] * sc,  Q[q_base + 10u] * sc, Q[q_base + 11u] * sc);
+  let q3 = mat4x4<f32>(Q[q_base + 12u] * sc, Q[q_base + 13u] * sc, Q[q_base + 14u] * sc, Q[q_base + 15u] * sc);
+
+  let z4 = vec4<f32>(0.0);
+  var o0 = mat4x4<f32>(z4, z4, z4, z4);
+  var o1 = mat4x4<f32>(z4, z4, z4, z4);
+  var o2 = mat4x4<f32>(z4, z4, z4, z4);
+  var o3 = mat4x4<f32>(z4, z4, z4, z4);
+  var m_i: f32 = -3.402823e38;
+  var l_i: f32 = 0.0;
+
+  for (var k: u32 = tid; k < vis_k; k = k + 64u) {
+    let kb = kv_base + k * 16u;
+    let s =
+      (dot(q0[0], K[kb + 0u])  + dot(q0[1], K[kb + 1u])  + dot(q0[2], K[kb + 2u])  + dot(q0[3], K[kb + 3u])) +
+      (dot(q1[0], K[kb + 4u])  + dot(q1[1], K[kb + 5u])  + dot(q1[2], K[kb + 6u])  + dot(q1[3], K[kb + 7u])) +
+      (dot(q2[0], K[kb + 8u])  + dot(q2[1], K[kb + 9u])  + dot(q2[2], K[kb + 10u]) + dot(q2[3], K[kb + 11u])) +
+      (dot(q3[0], K[kb + 12u]) + dot(q3[1], K[kb + 13u]) + dot(q3[2], K[kb + 14u]) + dot(q3[3], K[kb + 15u]));
+    let m_new = max(m_i, s);
+    let alpha = select(0.0, exp(m_i - m_new), l_i > 0.0);
+    let p = exp(s - m_new);
+    let vp = vec4<f32>(p);
+    o0 = o0 * alpha; o1 = o1 * alpha; o2 = o2 * alpha; o3 = o3 * alpha;
+    o0[0] = fma(V[kb + 0u],  vp, o0[0]); o0[1] = fma(V[kb + 1u],  vp, o0[1]);
+    o0[2] = fma(V[kb + 2u],  vp, o0[2]); o0[3] = fma(V[kb + 3u],  vp, o0[3]);
+    o1[0] = fma(V[kb + 4u],  vp, o1[0]); o1[1] = fma(V[kb + 5u],  vp, o1[1]);
+    o1[2] = fma(V[kb + 6u],  vp, o1[2]); o1[3] = fma(V[kb + 7u],  vp, o1[3]);
+    o2[0] = fma(V[kb + 8u],  vp, o2[0]); o2[1] = fma(V[kb + 9u],  vp, o2[1]);
+    o2[2] = fma(V[kb + 10u], vp, o2[2]); o2[3] = fma(V[kb + 11u], vp, o2[3]);
+    o3[0] = fma(V[kb + 12u], vp, o3[0]); o3[1] = fma(V[kb + 13u], vp, o3[1]);
+    o3[2] = fma(V[kb + 14u], vp, o3[2]); o3[3] = fma(V[kb + 15u], vp, o3[3]);
+    l_i = l_i * alpha + p;
+    m_i = m_new;
+  }
+
+  let ml = reduce_decode_ml(tid, m_i, l_i);
+  reduce_decode_chunk4(tid, o0 * ml.x, ml.y, q_base + 0u);
+  reduce_decode_chunk4(tid, o1 * ml.x, ml.y, q_base + 4u);
+  reduce_decode_chunk4(tid, o2 * ml.x, ml.y, q_base + 8u);
+  reduce_decode_chunk4(tid, o3 * ml.x, ml.y, q_base + 12u);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn fa2_d128_decode(@builtin(workgroup_id) wgid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+  let bh = wgid.z;
+  if (bh >= fp.batch_heads) { return; }
+  let tid = lid.x;
+  let gqa = max(fp.gqa_ratio, 1u);
+  let kv_bh = bh / gqa;
+  let kv_s = select(fp.kv_stride, fp.seq_k, fp.kv_stride == 0u);
+  let q_base = bh * 32u;
+  let kv_base = kv_bh * kv_s * 32u;
+  let sc = fp.scale;
+  let vis_k = visible_k_count(0u);
+
+  // Cache scaled Q[0..31] into Vs[0..31] (shared across all 64 threads -> zero register pressure!)
+  if (tid < 32u) {
+    Vs[tid] = Q[q_base + tid] * sc;
+  }
+  workgroupBarrier();
+
+  let z4 = vec4<f32>(0.0);
+  var o0 = mat4x4<f32>(z4, z4, z4, z4);
+  var o1 = mat4x4<f32>(z4, z4, z4, z4);
+  var o2 = mat4x4<f32>(z4, z4, z4, z4);
+  var o3 = mat4x4<f32>(z4, z4, z4, z4);
+  var o4 = mat4x4<f32>(z4, z4, z4, z4);
+  var o5 = mat4x4<f32>(z4, z4, z4, z4);
+  var o6 = mat4x4<f32>(z4, z4, z4, z4);
+  var o7 = mat4x4<f32>(z4, z4, z4, z4);
+  var m_i: f32 = -3.402823e38;
+  var l_i: f32 = 0.0;
+
+  for (var k: u32 = tid; k < vis_k; k = k + 64u) {
+    let kb = kv_base + k * 32u;
+    var s: f32 = 0.0;
+    for (var d: u32 = 0u; d < 32u; d = d + 4u) {
+      s = s + (dot(Vs[d + 0u], K[kb + d + 0u]) + dot(Vs[d + 1u], K[kb + d + 1u]))
+            + (dot(Vs[d + 2u], K[kb + d + 2u]) + dot(Vs[d + 3u], K[kb + d + 3u]));
+    }
+    let m_new = max(m_i, s);
+    let alpha = select(0.0, exp(m_i - m_new), l_i > 0.0);
+    let p = exp(s - m_new);
+    let vp = vec4<f32>(p);
+    o0 = o0 * alpha; o1 = o1 * alpha; o2 = o2 * alpha; o3 = o3 * alpha;
+    o4 = o4 * alpha; o5 = o5 * alpha; o6 = o6 * alpha; o7 = o7 * alpha;
+    o0[0] = fma(V[kb + 0u],  vp, o0[0]); o0[1] = fma(V[kb + 1u],  vp, o0[1]);
+    o0[2] = fma(V[kb + 2u],  vp, o0[2]); o0[3] = fma(V[kb + 3u],  vp, o0[3]);
+    o1[0] = fma(V[kb + 4u],  vp, o1[0]); o1[1] = fma(V[kb + 5u],  vp, o1[1]);
+    o1[2] = fma(V[kb + 6u],  vp, o1[2]); o1[3] = fma(V[kb + 7u],  vp, o1[3]);
+    o2[0] = fma(V[kb + 8u],  vp, o2[0]); o2[1] = fma(V[kb + 9u],  vp, o2[1]);
+    o2[2] = fma(V[kb + 10u], vp, o2[2]); o2[3] = fma(V[kb + 11u], vp, o2[3]);
+    o3[0] = fma(V[kb + 12u], vp, o3[0]); o3[1] = fma(V[kb + 13u], vp, o3[1]);
+    o3[2] = fma(V[kb + 14u], vp, o3[2]); o3[3] = fma(V[kb + 15u], vp, o3[3]);
+    o4[0] = fma(V[kb + 16u], vp, o4[0]); o4[1] = fma(V[kb + 17u], vp, o4[1]);
+    o4[2] = fma(V[kb + 18u], vp, o4[2]); o4[3] = fma(V[kb + 19u], vp, o4[3]);
+    o5[0] = fma(V[kb + 20u], vp, o5[0]); o5[1] = fma(V[kb + 21u], vp, o5[1]);
+    o5[2] = fma(V[kb + 22u], vp, o5[2]); o5[3] = fma(V[kb + 23u], vp, o5[3]);
+    o6[0] = fma(V[kb + 24u], vp, o6[0]); o6[1] = fma(V[kb + 25u], vp, o6[1]);
+    o6[2] = fma(V[kb + 26u], vp, o6[2]); o6[3] = fma(V[kb + 27u], vp, o6[3]);
+    o7[0] = fma(V[kb + 28u], vp, o7[0]); o7[1] = fma(V[kb + 29u], vp, o7[1]);
+    o7[2] = fma(V[kb + 30u], vp, o7[2]); o7[3] = fma(V[kb + 31u], vp, o7[3]);
+    l_i = l_i * alpha + p;
+    m_i = m_new;
+  }
+
+  let ml = reduce_decode_ml(tid, m_i, l_i);
+  reduce_decode_chunk4(tid, o0 * ml.x, ml.y, q_base + 0u);
+  reduce_decode_chunk4(tid, o1 * ml.x, ml.y, q_base + 4u);
+  reduce_decode_chunk4(tid, o2 * ml.x, ml.y, q_base + 8u);
+  reduce_decode_chunk4(tid, o3 * ml.x, ml.y, q_base + 12u);
+  reduce_decode_chunk4(tid, o4 * ml.x, ml.y, q_base + 16u);
+  reduce_decode_chunk4(tid, o5 * ml.x, ml.y, q_base + 20u);
+  reduce_decode_chunk4(tid, o6 * ml.x, ml.y, q_base + 24u);
+  reduce_decode_chunk4(tid, o7 * ml.x, ml.y, q_base + 28u);
 }

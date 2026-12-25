@@ -1560,6 +1560,59 @@ export function createWgNum(device, options = {}) {
         pass.end();
         return u;
       },
+
+      /**
+       * Asymmetric Group-32 W4A32 Quantized Linear (`Y = X * W^T`, optional residual add).
+       * Automatically selects fused 4-row/WG `q4_gemv` for `M <= 4` decode and 16x32 SMEM-tiled `q4_gemm` for `M > 4` prefill.
+       */
+      async encodeQ4Linear(encoder, { M, N, K, X, qweight, scales, Y, addResidual = false, outStride = 0, outColOff = 0, xRowOff = 0 }) {
+        if (!Number.isInteger(M) || M <= 0 || !Number.isInteger(N) || N <= 0 || !Number.isInteger(K) || K <= 0 || (K & 31) !== 0) {
+          throw new RangeError(`encodeQ4Linear: invalid shape (M=${M}, N=${N}, K=${K}; K must be a positive multiple of 32)`);
+        }
+        const useGemv = M <= 4;
+        const pipe = await getPipeline("blas", "q4_linear", useGemv ? "q4_gemv" : "q4_gemm");
+        const u = makeUniform(new Uint32Array([M, N, K, addResidual ? 1 : 0, outStride, outColOff, xRowOff, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: X } },
+            { binding: 2, resource: { buffer: qweight } },
+            { binding: 3, resource: { buffer: scales } },
+            { binding: 4, resource: { buffer: Y } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        if (useGemv) pass.dispatchWorkgroups(Math.ceil(N / 4), M, 1);
+        else pass.dispatchWorkgroups(Math.ceil(N / 32), Math.ceil(M / 16), 1);
+        pass.end();
+        return u;
+      },
+
+      /** Direct Group-32 W4A32 Token Embedding Gather (`tokenIds: u32[M]` -> `Y: f32[M, K]`, supports vocab sharding via `rowOffset`). */
+      async encodeQ4Embed(encoder, { M, N, K, tokenIds, qweight, scales, Y, rowOffset = 0 }) {
+        if (!Number.isInteger(M) || M <= 0 || !Number.isInteger(N) || N <= 0 || !Number.isInteger(K) || K <= 0 || (K & 31) !== 0) {
+          throw new RangeError(`encodeQ4Embed: invalid shape (M=${M}, N=${N}, K=${K}; K must be a positive multiple of 32)`);
+        }
+        const pipe = await getPipeline("blas", "q4_linear", "q4_embed");
+        const u = makeUniform(new Uint32Array([M, N, K, 0, 0, rowOffset, 0, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: tokenIds } },
+            { binding: 2, resource: { buffer: qweight } },
+            { binding: 3, resource: { buffer: scales } },
+            { binding: 4, resource: { buffer: Y } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(K / 256), M, 1);
+        pass.end();
+        return u;
+      },
     },
 
     /** Encode wgSOLVER dense, batched, blocked panel, and subspace routines onto a `GPUCommandEncoder`. */
@@ -4429,6 +4482,7 @@ export function createWgNum(device, options = {}) {
           batchHeads,
           seqQ,
           seqK = seqQ,
+          kvStride = 0,
           headDim = 64,
           causal = true,
           causalAlign = "upper-left",
@@ -4444,6 +4498,9 @@ export function createWgNum(device, options = {}) {
         }
         if (!Number.isInteger(batchHeads) || batchHeads <= 0 || !Number.isInteger(seqQ) || seqQ <= 0 || !Number.isInteger(seqK) || seqK < 0) {
           throw new RangeError(`encodeFlashAttention: invalid shape (batchHeads=${batchHeads}, seqQ=${seqQ}, seqK=${seqK})`);
+        }
+        if (!Number.isInteger(kvStride) || kvStride < 0 || (kvStride > 0 && kvStride < seqK)) {
+          throw new RangeError(`encodeFlashAttention: kvStride (${kvStride}) must be 0 or >= seqK (${seqK})`);
         }
         let causalMode = 0;
         if (causal) {
@@ -4467,19 +4524,24 @@ export function createWgNum(device, options = {}) {
         }
 
         const kvBatchHeads = batchHeads / effGqa;
+        const effKvStride = kvStride > 0 ? kvStride : Math.max(seqK, 1);
         assertMinBufSize("encodeFlashAttention", "Q", Q, batchHeads * seqQ * headDim * 4);
-        assertMinBufSize("encodeFlashAttention", "K", K, kvBatchHeads * Math.max(seqK, 1) * headDim * 4);
-        assertMinBufSize("encodeFlashAttention", "V", V, kvBatchHeads * Math.max(seqK, 1) * headDim * 4);
+        assertMinBufSize("encodeFlashAttention", "K", K, kvBatchHeads * effKvStride * headDim * 4);
+        assertMinBufSize("encodeFlashAttention", "V", V, kvBatchHeads * effKvStride * headDim * 4);
         assertMinBufSize("encodeFlashAttention", "O", O, batchHeads * seqQ * headDim * 4);
         if (lse) assertMinBufSize("encodeFlashAttention", "lse", lse, batchHeads * seqQ * 4);
 
+        const useDecode = (seqQ === 1 && !lse && seqK > 0);
         const ep = lse
           ? (headDim === 32 ? "fa2_d32_lse" : headDim === 128 ? "fa2_d128_lse" : "fa2_d64_lse")
-          : (headDim === 32 ? "fa2_d32" : headDim === 128 ? "fa2_d128" : "main");
+          : useDecode
+            ? (headDim === 32 ? "fa2_d32_decode" : headDim === 128 ? "fa2_d128_decode" : "fa2_d64_decode")
+            : (headDim === 32 ? "fa2_d32" : headDim === 128 ? "fa2_d128" : "main");
         const pipe = await getPipeline("dnn", "flash_attention", ep);
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
         dv.setUint32(0, batchHeads, true); dv.setUint32(4, seqQ, true); dv.setUint32(8, seqK, true);
         dv.setUint32(12, causalMode, true); dv.setFloat32(16, scale, true); dv.setUint32(20, effGqa, true);
+        dv.setUint32(24, kvStride, true); dv.setUint32(28, 0, true);
         const u = makeUniform(new Uint8Array(ab));
         const entries = [
           { binding: 0, resource: { buffer: u } },
@@ -4492,7 +4554,7 @@ export function createWgNum(device, options = {}) {
         const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg);
-        pass.dispatchWorkgroups(Math.ceil(seqQ / 64), 1, batchHeads);
+        pass.dispatchWorkgroups(useDecode ? 1 : Math.ceil(seqQ / 64), 1, batchHeads);
         pass.end();
         return u;
       },
@@ -4736,6 +4798,89 @@ export function createWgNum(device, options = {}) {
         pass.dispatchWorkgroups(Math.ceil(seqK / 64), 1, kvBatchHeads);
         pass.end();
 
+        return u;
+      },
+
+      /** NeoX split-half 1D RoPE + Q transpose `[T,Hq,D]->[Hq,T,D]` + KV-cache scatter `[T,Hkv,D]->[Hkv,maxSeq,D]`. */
+      async encodeRopeKv(encoder, { seqLen, posOffset = 0, maxSeq, numQHeads, numKvHeads, headDim, ropeTheta = 1000000.0, qIn, kIn, vIn, qOut, kCache, vCache }) {
+        const pipe = await getPipeline("dnn", "rope_kv", "rope_kv_scatter");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, seqLen, true); dv.setUint32(4, posOffset, true); dv.setUint32(8, maxSeq, true);
+        dv.setUint32(12, numQHeads, true); dv.setUint32(16, numKvHeads, true); dv.setUint32(20, headDim, true);
+        dv.setFloat32(24, ropeTheta, true); dv.setUint32(28, 0, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: qIn } }, { binding: 2, resource: { buffer: kIn } },
+            { binding: 3, resource: { buffer: vIn } }, { binding: 4, resource: { buffer: qOut } },
+            { binding: 5, resource: { buffer: kCache } }, { binding: 6, resource: { buffer: vCache } },
+          ],
+        });
+        const totalPairs = seqLen * (numQHeads + numKvHeads) * (headDim >> 1);
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(totalPairs / 256)); pass.end();
+        return u;
+      },
+
+      /** Transpose FlashAttention output `[Hq, T, D] -> [T, Hq*D]`. */
+      async encodeHeadMerge(encoder, { seqLen, numQHeads, headDim, input, output }) {
+        const pipe = await getPipeline("dnn", "rope_kv", "head_merge");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, seqLen, true); dv.setUint32(12, numQHeads, true); dv.setUint32(20, headDim, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: input } },
+            { binding: 4, resource: { buffer: output } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil((seqLen * numQHeads * headDim) / 256));
+        pass.end();
+        return u;
+      },
+
+      /** In-place GPU repetition penalty over a list of seen token IDs. */
+      async encodeApplyRepPenalty(encoder, { nSeen, vocabSize, penalty = 1.1, seenIds, logits }) {
+        if (nSeen <= 0 || penalty === 1.0) return makeCompositeHandle([]);
+        const pipe = await getPipeline("dnn", "rope_kv", "apply_rep_penalty");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, nSeen, true); dv.setUint32(12, vocabSize, true); dv.setFloat32(24, penalty, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: seenIds } },
+            { binding: 4, resource: { buffer: logits } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nSeen / 256)); pass.end();
+        return u;
+      },
+
+      /** Interleaved GPU Logit Reduction (exact global argmax + top candidates in `numBuckets * 8` bytes!). */
+      async encodeLogitArgmax(encoder, { vocabSize, numBuckets = 256, logits, outPairs }) {
+        const pipe = await getPipeline("dnn", "rope_kv", "logit_argmax_reduce");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, numBuckets, true); dv.setUint32(12, vocabSize, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: logits } },
+            { binding: 4, resource: { buffer: outPairs } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(numBuckets); pass.end();
         return u;
       },
     },

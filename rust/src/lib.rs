@@ -33,6 +33,7 @@ pub mod blas {
     pub const DF64_GEMM: &str = include_str!("../shaders/blas/df64_gemm.wgsl");
     pub const SSYRK_LOWER: &str = include_str!("../shaders/blas/ssyrk_lower.wgsl");
     pub const STRSM_RLT_DIAG: &str = include_str!("../shaders/blas/strsm_rlt_diag.wgsl");
+    pub const Q4_LINEAR: &str = include_str!("../shaders/blas/q4_linear.wgsl");
 }
 
 /// `wgSOLVER` (`cuSOLVER` / LAPACK) dense & batched WGSL sources.
@@ -104,6 +105,7 @@ pub mod dnn {
     pub const ACTIVATION: &str = include_str!("../shaders/dnn/activation.wgsl");
     pub const FLASH_ATTENTION: &str = include_str!("../shaders/dnn/flash_attention.wgsl");
     pub const DNN_TRAINING: &str = include_str!("../shaders/dnn/dnn_training.wgsl");
+    pub const ROPE_KV: &str = include_str!("../shaders/dnn/rope_kv.wgsl");
 }
 
 /// `wgGRAPH` (`cuGraph` pillar: Frontier BFS, Weighted SSSP, PageRank, Shiloach-Vishkin CC, Triangles, LPA, k-Core, Katz, CSR Transpose).
@@ -295,6 +297,7 @@ mod tests {
             ("blas/df64_gemm", blas::DF64_GEMM),
             ("blas/ssyrk_lower", blas::SSYRK_LOWER),
             ("blas/strsm_rlt_diag", blas::STRSM_RLT_DIAG),
+            ("blas/q4_linear", blas::Q4_LINEAR),
             ("solver/polar3x3_batched", solver::POLAR3X3_BATCHED),
             ("solver/potrf_batched_16", solver::POTRF_BATCHED_16),
             ("solver/syevj_batched_16", solver::SYEVJ_BATCHED_16),
@@ -342,6 +345,7 @@ mod tests {
             ("dnn/activation", dnn::ACTIVATION),
             ("dnn/flash_attention", dnn::FLASH_ATTENTION),
             ("dnn/dnn_training", dnn::DNN_TRAINING),
+            ("dnn/rope_kv", dnn::ROPE_KV),
             ("graph/graph_traverse", graph::GRAPH_TRAVERSE),
             ("graph/graph_extended", graph::GRAPH_EXTENDED),
             ("spatial/lbvh_knn", spatial::LBVH_KNN),

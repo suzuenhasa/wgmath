@@ -418,6 +418,12 @@ describe("@suzuenhasa/wgnum SDK integrity & math helpers", () => {
     await wg.blas.encodeSymm(enc, { M: 16, N: 8, A: mk(), B: mk(), C: mk() });
     await wg.blas.encodeTrmm(enc, { M: 16, N: 8, A: mk(), B: mk(), C: mk() });
     await wg.blas.encodeCgemm(enc, { M: 16, N: 16, K: 16, A: mk(), B: mk(), C: mk(), conjA: true });
+    await wg.blas.encodeQ4Linear(enc, { M: 1, N: 64, K: 128, X: mk(), qweight: mk(), scales: mk(), Y: mk() });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:blas/q4_linear:q4_gemv");
+    await wg.blas.encodeQ4Linear(enc, { M: 16, N: 64, K: 128, X: mk(), qweight: mk(), scales: mk(), Y: mk() });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:blas/q4_linear:q4_gemm");
+    await wg.blas.encodeQ4Embed(enc, { M: 4, N: 128, K: 128, tokenIds: mk(), qweight: mk(), scales: mk(), Y: mk() });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:blas/q4_linear:q4_embed");
 
     await wg.solver.encodeLdlt32(enc, { n: 16, A: mk(), L: mk(), D: mk(), piv: mk() });
     await wg.solver.encodeLdltSolve32(enc, { n: 16, nrhs: 4, L: mk(), D: mk(), piv: mk(), B: mk(), X: mk() });
@@ -456,6 +462,12 @@ describe("@suzuenhasa/wgnum SDK integrity & math helpers", () => {
     await wg.dnn.encodeBatchNorm2dBackward(enc, { N: 2, C: 4, HW: 16, input: mk(), dY: mk(), gamma: mk(), mean: mk(), variance: mk(), dX: mk(), dGamma: mk(), dBeta: mk() });
     await wg.dnn.encodeDropout(enc, { n: 128, pDrop: 0.2, input: mk(), output: mk() });
     await wg.dnn.encodeFlashAttentionBackward(enc, { batchHeads: 4, seqQ: 16, seqK: 16, headDim: 64, Q: mk(), K: mk(), V: mk(), O: mk(), dO: mk(), lse: mk(), dQ: mk(), dK: mk(), dV: mk() });
+    await wg.dnn.encodeFlashAttention(enc, { batchHeads: 16, numKvHeads: 8, seqQ: 1, seqK: 32, kvStride: 64, headDim: 128, causal: true, causalAlign: "lower-right", Q: mk(16 * 128 * 4), K: mk(8 * 64 * 128 * 4), V: mk(8 * 64 * 128 * 4), O: mk(16 * 128 * 4) });
+    expect(dispatchedPipes.at(-1)).toBe("wgnum:dnn/flash_attention:fa2_d128_decode");
+    await wg.dnn.encodeRopeKv(enc, { seqLen: 4, posOffset: 0, maxSeq: 64, numQHeads: 16, numKvHeads: 8, headDim: 128, qIn: mk(), kIn: mk(), vIn: mk(), qOut: mk(), kCache: mk(), vCache: mk() });
+    await wg.dnn.encodeHeadMerge(enc, { seqLen: 4, numQHeads: 16, headDim: 128, input: mk(), output: mk() });
+    await wg.dnn.encodeApplyRepPenalty(enc, { nSeen: 8, vocabSize: 1024, penalty: 1.1, seenIds: mk(), logits: mk() });
+    await wg.dnn.encodeLogitArgmax(enc, { vocabSize: 1024, numBuckets: 256, logits: mk(), outPairs: mk() });
 
     (await wg.graph.encodeCsrTranspose(enc, { nRows: 16, nnz: 32, rowPtr: mk(), colInd: mk(), tRowPtr: mk(), tColInd: mk(), tVals: mk(), normalizeByOutDeg: true })).destroy();
     await wg.graph.encodeLpaStep(enc, { nVerts: 16, rowPtr: mk(), colInd: mk(), labelsIn: mk(), labelsOut: mk(), changed: mk() });
