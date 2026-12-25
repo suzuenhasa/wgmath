@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>06 • Spectral Path-Traced Prisms, Diamonds &amp; Caustics — wgnum (wgRAND Sobol32 QMC vs Philox)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #05070c; color: #e8eef8; font-family: system-ui, -apple-system, sans-serif; }
+    canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas#view:active { cursor: grabbing; }
+    .hud {
+      position: fixed; top: 14px; left: 14px; z-index: 10; width: 345px; max-width: calc(100vw - 28px);
+      background: rgba(9, 13, 24, 0.78); backdrop-filter: blur(12px);
+      border: 1px solid rgba(110, 190, 255, 0.24); border-radius: 14px; padding: 14px 16px;
+      box-shadow: 0 12px 38px rgba(0, 0, 0, 0.55);
+    }
+    .hud a { color: #7dd3fc; font-size: 12px; text-decoration: none; }
+    .hud h1 { margin: 4px 0 4px; font-size: 15.5px; letter-spacing: -0.01em; }
+    .hud p { margin: 0 0 10px; font-size: 12px; color: #9db2d1; line-height: 1.45; }
+    .presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 10px; }
+    button {
+      background: rgba(24, 34, 58, 0.85); color: #e2ecff; border: 1px solid rgba(120, 160, 230, 0.28);
+      border-radius: 8px; padding: 6px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    button:hover { border-color: #66d9ff; background: rgba(34, 48, 82, 0.95); }
+    button.active { background: linear-gradient(135deg, #2563eb, #7c3aed); border-color: #93c5fd; color: #fff; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0; font-size: 12px; }
+    .row label { color: #b7c8e6; }
+    .row input[type=range] { flex: 1; accent-color: #38bdf8; }
+    .sampler-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: 8px 0; }
+    .stats {
+      margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #34d399; line-height: 1.5;
+    }
+    .split-tag {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10;
+      display: none; gap: 18px; background: rgba(7, 10, 18, 0.82); padding: 7px 16px;
+      border-radius: 999px; border: 1px solid rgba(102, 217, 255, 0.35);
+      font-family: ui-monospace, monospace; font-size: 12px; pointer-events: none;
+    }
+    .split-tag .l { color: #fb7185; }
+    .split-tag .r { color: #34d399; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div class="hud">
+    <a href="./index.html">&larr; All wgnum Examples</a>
+    <h1>06 &bull; Spectral Path-Traced Prisms &amp; Diamonds</h1>
+    <p>
+      <strong>100% <code>wgnum</code> <code>wgRAND</code>-driven unbiased spectral path tracer.</strong>
+      Continuous 385&ndash;695 nm wavelengths, real Sellmeier crystal dispersion, Beer-Lambert absorption,
+      and CIE 1931 XYZ&rarr;sRGB light transport.
+    </p>
+    <div class="presets">
+      <button data-preset="0" class="active">Prism &amp; Diamond</button>
+      <button data-preset="1">Crown Jewels</button>
+      <button data-preset="2">Emerald Sanctuary</button>
+      <button data-preset="3">Sunset Cathedral</button>
+    </div>
+    <div class="sampler-bar">
+      <button data-sampler="0" class="active">Sobol32 QMC</button>
+      <button data-sampler="1">Philox PRNG</button>
+      <button data-sampler="2">Split Compare</button>
+    </div>
+    <div class="row">
+      <label>Dispersion</label>
+      <input id="sl-disp" type="range" min="0.5" max="2.5" step="0.05" value="1.25" />
+      <span id="val-disp" style="font-family:monospace;width:36px;text-align:right;">1.25x</span>
+    </div>
+    <div class="row">
+      <label>Exposure</label>
+      <input id="sl-exp" type="range" min="0.5" max="2.6" step="0.05" value="1.35" />
+      <span id="val-exp" style="font-family:monospace;width:36px;text-align:right;">1.35</span>
+    </div>
+    <div class="row">
+      <label><input id="chk-freeze" type="checkbox" /> Cap @ 16 SPP (inspect QMC vs PRNG)</label>
+    </div>
+    <div id="stats" class="stats">Initializing WebGPU + wgRAND Sobol32 &amp; Philox4x32...</div>
+  </div>
+  <div id="split-tag" class="split-tag">
+    <span class="l">&larr; Philox4x32-10 PRNG (random grain)</span>
+    <span>|</span>
+    <span class="r">Owen-Scrambled Sobol32 QMC (low variance) &rarr;</span>
+  </div>
+
+  <script type="module">
+    import { requestOptimalDevice, createWgNum, buildSobol32DirectionTable } from "/sdk/index.js";
+
+    const canvas = document.getElementById("view");
+    const statsEl = document.getElementById("stats");
+    const splitTag = document.getElementById("split-tag");
+
+    // ------------------------------------------------------------------------
+    // Pure-WGSL Unbiased Spectral Path Tracer fed directly by wgRAND buffers!
+    //   - Continuous wavelength lambda in [385, 695] nm (Wyman 2013 CIE XYZ)
+    //   - Real Sellmeier dispersion for Flint Prism, Brilliant-Cut Diamond,
+    //     Sapphire & Emerald Spheres, Brushed Gold Mirror, Travertine Floor
+    //   - Explicit NEE direct lighting + caustic-friendly bright strip/sun emitters
+    //   - Real-time comparison between wgRAND Sobol32 QMC and Philox4x32-10!
+    // ------------------------------------------------------------------------
+    const PATHTRACE_WGSL = /* wgsl */ `
+struct SceneUniforms {
+  cam_pos: vec4<f32>,    // xyz, fov_tan
+  cam_right: vec4<f32>,  // xyz, aspect
+  cam_up: vec4<f32>,     // xyz, exposure
+  cam_fwd: vec4<f32>,    // xyz, dispersion_scale
+  sun_dir: vec4<f32>,    // xyz, sun_cos_half_angle
+  sun_col: vec4<f32>,    // rgb, sun_power
+  sky_zen: vec4<f32>,    // rgb, preset_id
+  sky_hor: vec4<f32>,    // rgb, split_x (0..1)
+  dims: vec4<u32>,       // width, height, frame_idx, sampler_mode (0=sobol, 1=philox, 2=split)
+  counts: vec4<u32>,     // sobol_pts, sobol_dims, spp_per_frame, pad
+}
+
+@group(0) @binding(0) var<uniform> sc: SceneUniforms;
+@group(0) @binding(1) var<storage, read> sobol_buf: array<f32>;   // [sobol_dims * sobol_pts] dim-major from wgRAND!
+@group(0) @binding(2) var<storage, read> philox_buf: array<f32>;  // [sobol_dims * sobol_pts] from wgRAND Philox4x32!
+@group(0) @binding(3) var<storage, read_write> accum: array<vec4<f32>>;
+
+const PI: f32 = 3.14159265359;
+const INF_T: f32 = 1e20;
+
+// Hash for per-pixel Cranley-Patterson / Owen shift decorrelation
+fn pcg_u32(v_in: u32) -> u32 {
+  let state = v_in * 747796405u + 2891336453u;
+  let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+  return (word >> 22u) ^ word;
+}
+
+fn rand_dim(pix_hash: u32, sample_id: u32, dim: u32, use_sobol: bool) -> f32 {
+  let n_pts = sc.counts.x;
+  let idx = (sample_id + (pix_hash & 16383u)) & (n_pts - 1u);
+  if (use_sobol) {
+    let base = sobol_buf[dim * n_pts + idx];
+    // Cranley-Patterson toroidal rotation preserves 1D/2D low-discrepancy per pixel!
+    let shift = f32(pcg_u32(pix_hash ^ (dim * 0x9E3779B9u))) * 2.3283064e-10;
+    return fract(base + shift);
+  }
+  let pidx = (dim * n_pts + ((idx ^ pcg_u32(pix_hash + dim * 17u)) & (n_pts - 1u)));
+  return philox_buf[pidx];
+}
+
+// Wyman, Sloan & Shirley (2013) analytic CIE 1931 XYZ -> balanced linear Rec.709 sRGB
+fn wavelength_to_rgb(lam_nm: f32) -> vec3<f32> {
+  let t1 = (lam_nm - 442.0) * select(0.0374, 0.0624, lam_nm < 442.0);
+  let t2 = (lam_nm - 599.8) * select(0.0323, 0.0264, lam_nm < 599.8);
+  let t3 = (lam_nm - 501.1) * select(0.0382, 0.0490, lam_nm < 501.1);
+  let x = 0.362 * exp(-0.5 * t1 * t1) + 1.056 * exp(-0.5 * t2 * t2) - 0.065 * exp(-0.5 * t3 * t3);
+
+  let u1 = (lam_nm - 568.8) * select(0.0247, 0.0213, lam_nm < 568.8);
+  let u2 = (lam_nm - 530.9) * select(0.0322, 0.0613, lam_nm < 530.9);
+  let y = 0.821 * exp(-0.5 * u1 * u1) + 0.286 * exp(-0.5 * u2 * u2);
+
+  let v1 = (lam_nm - 437.0) * select(0.0278, 0.0845, lam_nm < 437.0);
+  let v2 = (lam_nm - 459.0) * select(0.0725, 0.0385, lam_nm < 459.0);
+  let z = 1.217 * exp(-0.5 * v1 * v1) + 0.681 * exp(-0.5 * v2 * v2);
+
+  let r =  3.2406 * x - 1.5372 * y - 0.4986 * z;
+  let g = -0.9689 * x + 1.8758 * y + 0.0415 * z;
+  let b =  0.0557 * x - 0.2040 * y + 1.0570 * z;
+  // Exact D65 white-balanced normalization over [385..695] nm!
+  return max(vec3<f32>(r, g, b), vec3<f32>(0.0)) * vec3<f32>(2.42, 2.86, 2.52);
+}
+
+// Cauchy / Sellmeier dispersion refractive index n(lambda_nm)
+fn sellmeier_ior(mat_id: u32, lam_nm: f32) -> f32 {
+  let l_um = lam_nm * 0.001;
+  let inv_l2 = 1.0 / (l_um * l_um);
+  let d = sc.cam_fwd.w;
+  if (mat_id == 2u) {
+    // High-dispersion optical flint prism (vivid Newton rainbow!)
+    return 1.62 + (0.042 * d) * inv_l2;
+  }
+  if (mat_id == 3u) {
+    // Brilliant-cut Diamond (n = 2.42 + extreme fire!)
+    return 2.34 + (0.032 * d) * inv_l2;
+  }
+  if (mat_id == 4u) {
+    // Sapphire / Crystal Sphere
+    return 1.72 + (0.024 * d) * inv_l2;
+  }
+  // Emerald Sphere
+  return 1.56 + (0.022 * d) * inv_l2;
+}
+
+// Spectral absorption sigma_a(lambda_nm) inside crystal volumes
+fn spectral_absorb(mat_id: u32, lam_nm: f32) -> f32 {
+  if (mat_id == 2u) { return 0.015; } // crystal-clear optical flint glass
+  if (mat_id == 3u) { return 0.008; } // pure white diamond
+  if (mat_id == 4u) {
+    // Deep royal sapphire: transmits 420-495 nm blue, absorbs red/amber
+    let b_win = exp(-pow((lam_nm - 455.0) / 55.0, 2.0));
+    return mix(1.45, 0.04, b_win);
+  }
+  if (mat_id == 5u) {
+    // Rich emerald: transmits 505-565 nm green, absorbs red & violet
+    let g_win = exp(-pow((lam_nm - 532.0) / 48.0, 2.0));
+    return mix(1.55, 0.04, g_win);
+  }
+  return 0.0;
+}
+
+struct Hit {
+  t: f32,
+  mat: u32, // 0=none, 1=floor, 2=prism, 3=diamond, 4=sapphire, 5=emerald, 6=gold, 7=obsidian, 8=light_warm, 9=light_cool
+  nrm: vec3<f32>,
+  front: bool,
+}
+
+fn isect_sphere(ro: vec3<f32>, rd: vec3<f32>, cen: vec3<f32>, rad: f32, mat: u32, best: ptr<function, Hit>) {
+  let oc = ro - cen;
+  let b = dot(oc, rd);
+  let c = dot(oc, oc) - rad * rad;
+  let disc = b * b - c;
+  if (disc <= 0.0) { return; }
+  let sd = sqrt(disc);
+  var t = -b - sd;
+  var front = true;
+  if (t < 1e-4) {
+    t = -b + sd;
+    front = false;
+  }
+  if (t > 1e-4 && t < (*best).t) {
+    let p = ro + rd * t;
+    let out_n = (p - cen) / rad;
+    (*best).t = t;
+    (*best).mat = mat;
+    (*best).front = front;
+    (*best).nrm = select(-out_n, out_n, front);
+  }
+}
+
+// Exact convex polyhedron slab intersection (used for both Triangular Prism and 17-facet Brilliant Diamond!)
+fn slab_clip(ro: vec3<f32>, rd: vec3<f32>, n_plane: vec3<f32>, d_plane: f32,
+             t0: ptr<function, f32>, t1: ptr<function, f32>,
+             n0: ptr<function, vec3<f32>>, n1: ptr<function, vec3<f32>>) -> bool {
+  let denom = dot(rd, n_plane);
+  let numer = d_plane - dot(ro, n_plane);
+  if (abs(denom) < 1e-7) {
+    return numer >= 0.0;
+  }
+  let t = numer / denom;
+  if (denom < 0.0) {
+    if (t > *t0) { *t0 = t; *n0 = n_plane; }
+  } else {
+    if (t < *t1) { *t1 = t; *n1 = n_plane; }
+  }
+  return *t0 <= *t1;
+}
+
+// Equilateral optical triangular glass prism sitting on y = 0
+fn isect_prism(ro_w: vec3<f32>, rd_w: vec3<f32>, pos: vec3<f32>, yaw: f32, half_h: f32, rad: f32, mat: u32, best: ptr<function, Hit>) {
+  let c = cos(yaw); let s = sin(yaw);
+  let o = ro_w - pos;
+  let ro = vec3<f32>(c * o.x + s * o.z, o.y, -s * o.x + c * o.z);
+  let rd = vec3<f32>(c * rd_w.x + s * rd_w.z, rd_w.y, -s * rd_w.x + c * rd_w.z);
+
+  var t0 = -INF_T; var t1 = INF_T;
+  var n0 = vec3<f32>(0.0, 1.0, 0.0); var n1 = n0;
+  let apothem = rad * 0.5;
+  if (!slab_clip(ro, rd, vec3<f32>(0.0, 1.0, 0.0), half_h, &t0, &t1, &n0, &n1)) { return; }
+  if (!slab_clip(ro, rd, vec3<f32>(0.0, -1.0, 0.0), half_h, &t0, &t1, &n0, &n1)) { return; }
+  if (!slab_clip(ro, rd, vec3<f32>(0.0, 0.0, 1.0), apothem, &t0, &t1, &n0, &n1)) { return; }
+  if (!slab_clip(ro, rd, vec3<f32>(0.8660254, 0.0, -0.5), apothem, &t0, &t1, &n0, &n1)) { return; }
+  if (!slab_clip(ro, rd, vec3<f32>(-0.8660254, 0.0, -0.5), apothem, &t0, &t1, &n0, &n1)) { return; }
+
+  var t = t0;
+  var n_loc = n0;
+  var front = true;
+  if (t < 1e-4) {
+    t = t1;
+    n_loc = -n1;
+    front = false;
+  }
+  if (t > 1e-4 && t < (*best).t) {
+    let nw = vec3<f32>(c * n_loc.x - s * n_loc.z, n_loc.y, s * n_loc.x + c * n_loc.z);
+    (*best).t = t; (*best).mat = mat; (*best).front = front; (*best).nrm = normalize(nw);
+  }
+}
+
+// 17-Facet Brilliant-Cut Diamond (1 table + 8 crown facets + 8 pavilion facets)
+fn isect_diamond(ro_w: vec3<f32>, rd_w: vec3<f32>, pos: vec3<f32>, scale: f32, tilt: f32, yaw: f32, mat: u32, best: ptr<function, Hit>) {
+  // Quick bounding sphere cull!
+  let oc = ro_w - pos;
+  let b = dot(oc, rd_w);
+  let r_bnd = scale * 1.15;
+  if (b * b - (dot(oc, oc) - r_bnd * r_bnd) < 0.0) { return; }
+
+  let cy = cos(yaw); let sy = sin(yaw);
+  let ct = cos(tilt); let st = sin(tilt);
+  // Rotate world -> local
+  let o1 = vec3<f32>(cy * oc.x + sy * oc.z, oc.y, -sy * oc.x + cy * oc.z);
+  let d1 = vec3<f32>(cy * rd_w.x + sy * rd_w.z, rd_w.y, -sy * rd_w.x + cy * rd_w.z);
+  let ro = vec3<f32>(o1.x, ct * o1.y + st * o1.z, -st * o1.y + ct * o1.z) / scale;
+  let rd = vec3<f32>(d1.x, ct * d1.y + st * d1.z, -st * d1.y + ct * d1.z) / scale;
+
+  var t0 = -INF_T; var t1 = INF_T;
+  var n0 = vec3<f32>(0.0, 1.0, 0.0); var n1 = n0;
+
+  // Flat top table
+  if (!slab_clip(ro, rd, vec3<f32>(0.0, 1.0, 0.0), 0.34, &t0, &t1, &n0, &n1)) { return; }
+
+  // 8 crown facets (35 deg) + 8 pavilion facets (41 deg -> optimal diamond total internal reflection!)
+  for (var i: u32 = 0u; i < 8u; i = i + 1u) {
+    let ang = f32(i) * (PI * 0.25);
+    let ca = cos(ang); let sa = sin(ang);
+    let nc = normalize(vec3<f32>(ca * 0.62, 0.785, sa * 0.62));
+    if (!slab_clip(ro, rd, nc, 0.63, &t0, &t1, &n0, &n1)) { return; }
+    let ang2 = ang + PI * 0.125;
+    let ca2 = cos(ang2); let sa2 = sin(ang2);
+    let np = normalize(vec3<f32>(ca2 * 0.76, -0.65, sa2 * 0.76));
+    if (!slab_clip(ro, rd, np, 0.64, &t0, &t1, &n0, &n1)) { return; }
+  }
+
+  var t = t0; var n_loc = n0; var front = true;
+  if (t < 1e-4) { t = t1; n_loc = -n1; front = false; }
+  if (t > 1e-4 && t < (*best).t) {
+    let n1w = vec3<f32>(n_loc.x, ct * n_loc.y - st * n_loc.z, st * n_loc.y + ct * n_loc.z);
+    let nw = vec3<f32>(cy * n1w.x - sy * n1w.z, n1w.y, sy * n1w.x + cy * n1w.z);
+    (*best).t = t; (*best).mat = mat; (*best).front = front; (*best).nrm = normalize(nw);
+  }
+}
+
+fn isect_box(ro: vec3<f32>, rd: vec3<f32>, bmin: vec3<f32>, bmax: vec3<f32>, mat: u32, best: ptr<function, Hit>) {
+  let inv = 1.0 / select(rd, vec3<f32>(1e-7), abs(rd) < vec3<f32>(1e-7));
+  let ta = (bmin - ro) * inv;
+  let tb = (bmax - ro) * inv;
+  let tmin_v = min(ta, tb);
+  let tmax_v = max(ta, tb);
+  let t0 = max(max(tmin_v.x, tmin_v.y), tmin_v.z);
+  let t1 = min(min(tmax_v.x, tmax_v.y), tmax_v.z);
+  if (t1 < max(t0, 1e-4)) { return; }
+  let t = select(t1, t0, t0 > 1e-4);
+  if (t >= (*best).t) { return; }
+  let p = ro + rd * t;
+  let cen = 0.5 * (bmin + bmax);
+  let ext = 0.5 * (bmax - bmin);
+  let q = (p - cen) / max(ext, vec3<f32>(1e-5));
+  let aq = abs(q);
+  var n = vec3<f32>(0.0, 1.0, 0.0);
+  if (aq.x > aq.y && aq.x > aq.z) { n = vec3<f32>(sign(q.x), 0.0, 0.0); }
+  else if (aq.y > aq.z) { n = vec3<f32>(0.0, sign(q.y), 0.0); }
+  else { n = vec3<f32>(0.0, 0.0, sign(q.z)); }
+  (*best).t = t; (*best).mat = mat; (*best).front = t0 > 1e-4; (*best).nrm = select(-n, n, (*best).front);
+}
+
+fn trace_scene(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
+  var h: Hit;
+  h.t = INF_T; h.mat = 0u; h.nrm = vec3<f32>(0.0, 1.0, 0.0); h.front = true;
+
+  // Matte travertine / slate studio floor at y = 0
+  if (abs(rd.y) > 1e-6) {
+    let tf = -ro.y / rd.y;
+    if (tf > 1e-4 && tf < h.t) {
+      let pf = ro + rd * tf;
+      if (dot(pf.xz, pf.xz) < 225.0) {
+        h.t = tf; h.mat = 1u; h.nrm = vec3<f32>(0.0, 1.0, 0.0); h.front = ro.y > 0.0;
+      }
+    }
+  }
+
+  let preset = u32(sc.sky_zen.w + 0.5);
+
+  if (preset == 1u) {
+    // Crown Jewels Studio: Hero floating/resting Diamond + Sapphire + Emerald on obsidian plinth
+    isect_box(ro, rd, vec3<f32>(-1.6, 0.0, -0.7), vec3<f32>(1.6, 0.22, 0.7), 7u, &h);
+    isect_diamond(ro, rd, vec3<f32>(0.0, 0.92, 0.05), 0.92, 0.28, 0.35, 3u, &h);
+    isect_sphere(ro, rd, vec3<f32>(-1.18, 0.72, -0.15), 0.50, 4u, &h);
+    isect_sphere(ro, rd, vec3<f32>(1.22, 0.72, -0.12), 0.50, 5u, &h);
+    isect_sphere(ro, rd, vec3<f32>(0.0, 0.50, -1.35), 0.50, 6u, &h); // brushed gold reflector orb
+  } else if (preset == 2u) {
+    // Emerald & Sapphire Caustics Sanctuary: twin prisms + emerald + sapphire lens
+    isect_prism(ro, rd, vec3<f32>(-0.85, 0.72, 0.10), 0.42, 0.72, 1.05, 2u, &h);
+    isect_sphere(ro, rd, vec3<f32>(0.72, 0.62, 0.15), 0.62, 5u, &h);
+    isect_sphere(ro, rd, vec3<f32>(0.15, 0.44, 1.15), 0.44, 4u, &h);
+    isect_diamond(ro, rd, vec3<f32>(-0.15, 0.58, -1.05), 0.62, 0.45, 0.8, 3u, &h);
+    isect_box(ro, rd, vec3<f32>(-2.4, 0.0, -2.1), vec3<f32>(2.4, 1.55, -1.92), 6u, &h); // warm gold backdrop mirror
+  } else {
+    // Preset 0 (Prism & Diamond) & Preset 3 (Sunset Cathedral)
+    isect_prism(ro, rd, vec3<f32>(-0.55, 0.80, -0.05), 0.54, 0.80, 1.18, 2u, &h);
+    isect_diamond(ro, rd, vec3<f32>(0.92, 0.64, 0.42), 0.72, 0.36, -0.55, 3u, &h);
+    isect_sphere(ro, rd, vec3<f32>(0.28, 0.46, -1.08), 0.46, 4u, &h);
+    isect_sphere(ro, rd, vec3<f32>(-1.42, 0.38, 0.88), 0.38, 5u, &h);
+    isect_sphere(ro, rd, vec3<f32>(1.65, 0.48, -0.78), 0.48, 6u, &h); // brushed gold sphere
+  }
+
+  // Twin studio area strip emitters (create gorgeous crisp highlights & multi-color caustics!)
+  isect_box(ro, rd, vec3<f32>(-4.5, 2.3, -1.8), vec3<f32>(-4.32, 3.6, 1.4), 8u, &h); // warm key strip
+  isect_box(ro, rd, vec3<f32>(3.8, 2.6, -2.5), vec3<f32>(4.0, 3.8, 1.0), 9u, &h);   // cool rim strip
+  return h;
+}
+
+fn build_onb(n: vec3<f32>) -> mat3x3<f32> {
+  let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.92);
+  let t = normalize(cross(up, n));
+  let b = cross(n, t);
+  return mat3x3<f32>(t, b, n);
+}
+
+fn cosine_hemisphere(n: vec3<f32>, u1: f32, u2: f32) -> vec3<f32> {
+  let r = sqrt(max(u1, 0.0));
+  let phi = 2.0 * PI * u2;
+  let local = vec3<f32>(r * cos(phi), r * sin(phi), sqrt(max(0.0, 1.0 - u1)));
+  return normalize(build_onb(n) * local);
+}
+
+fn eval_sky_rgb(rd: vec3<f32>) -> vec3<f32> {
+  let up = clamp(rd.y, 0.0, 1.0);
+  var rad = mix(sc.sky_hor.xyz, sc.sky_zen.xyz, pow(up, 0.55));
+  let c_sun = dot(rd, sc.sun_dir.xyz);
+  if (c_sun >= sc.sun_dir.w) {
+    rad = rad + sc.sun_col.xyz * sc.sun_col.w;
+  } else if (c_sun > 0.96) {
+    rad = rad + sc.sun_col.xyz * pow((c_sun - 0.96) / 0.04, 4.0) * 3.0;
+  }
+  return rad;
+}
+
+// Dark architectural basalt/slate tabletop so rainbow caustics & diamond fire pop vividly!
+fn floor_albedo_rgb(p: vec3<f32>) -> vec3<f32> {
+  let vein = sin(p.x * 2.1 + sin(p.z * 1.6) * 1.4) * 0.5 + 0.5;
+  let tile = smoothstep(0.015, 0.038, abs(fract(p.x * 0.42 + 0.5) - 0.5)) *
+             smoothstep(0.015, 0.038, abs(fract(p.z * 0.42 + 0.5) - 0.5));
+  let preset = u32(sc.sky_zen.w + 0.5);
+  let dark_slate = mix(vec3<f32>(0.085, 0.092, 0.108), vec3<f32>(0.145, 0.155, 0.175), vein * 0.6) * mix(0.55, 1.0, tile);
+  let warm_stone = mix(vec3<f32>(0.16, 0.145, 0.13), vec3<f32>(0.24, 0.215, 0.19), vein * 0.6) * mix(0.62, 1.0, tile);
+  return select(dark_slate, warm_stone, preset == 3u);
+}
+
+@compute @workgroup_size(8, 8)
+fn pathtrace(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let W = sc.dims.x;
+  let H = sc.dims.y;
+  if (gid.x >= W || gid.y >= H) { return; }
+
+  let px = gid.x;
+  let py = gid.y;
+  let pix_idx = py * W + px;
+  let pix_hash = pcg_u32(px * 1973u + py * 9277u + 26699u);
+  let mode = sc.dims.w;
+  let use_sobol = select(
+    mode == 0u,
+    (f32(px) / f32(W)) >= sc.sky_hor.w,
+    mode == 2u
+  );
+
+  let spp = sc.counts.z;
+  let frame_idx = sc.dims.z;
+  var rgb_sum = vec3<f32>(0.0);
+
+  for (var s: u32 = 0u; s < spp; s = s + 1u) {
+    let sid = frame_idx * spp + s;
+
+    // Hero Wavelength Spectral Path Tracing (Wilkie et al. 2014):
+    //   - Broadband RGB throughput until a ray enters a dispersive crystal -> ZERO chroma noise on diffuse/metal/sky!
+    //   - Once refracted through a dispersive crystal, switches to exact Hero Wavelength lambda_nm -> vivid rainbow caustics & diamond fire!
+    let jx = rand_dim(pix_hash, sid, 0u, use_sobol);
+    let jy = rand_dim(pix_hash, sid, 1u, use_sobol);
+    let u_lam = rand_dim(pix_hash, sid, 2u, use_sobol);
+    let lam_nm = 385.0 + 310.0 * u_lam;
+    let hero_rgb = wavelength_to_rgb(lam_nm);
+
+    let ndc_x = ((f32(px) + jx) / f32(W)) * 2.0 - 1.0;
+    let ndc_y = 1.0 - ((f32(py) + jy) / f32(H)) * 2.0;
+    let fov_t = sc.cam_pos.w;
+    var ro = sc.cam_pos.xyz;
+    var rd = normalize(
+      sc.cam_fwd.xyz +
+      sc.cam_right.xyz * (ndc_x * sc.cam_right.w * fov_t) +
+      sc.cam_up.xyz * (ndc_y * fov_t)
+    );
+
+    var thru = vec3<f32>(1.0);
+    var rad = vec3<f32>(0.0);
+    var dispersed = false;
+
+    for (var b: u32 = 0u; b < 8u; b = b + 1u) {
+      let h = trace_scene(ro, rd);
+      if (h.mat == 0u) {
+        let sky = eval_sky_rgb(rd);
+        rad = rad + select(thru * sky, thru * (dot(sky, vec3<f32>(0.3333)) * hero_rgb), dispersed);
+        break;
+      }
+
+      let p = ro + rd * h.t;
+
+      // Studio area strip emitters
+      if (h.mat == 8u || h.mat == 9u) {
+        let em_rgb = select(vec3<f32>(0.45, 0.72, 1.35) * 4.5, vec3<f32>(1.45, 1.08, 0.65) * 5.8, h.mat == 8u);
+        rad = rad + select(thru * em_rgb, thru * (dot(em_rgb, vec3<f32>(0.3333)) * hero_rgb), dispersed);
+        break;
+      }
+
+      let d_base = 3u + (b % 4u) * 3u;
+      let u1 = rand_dim(pix_hash, sid + b * 31u, d_base, use_sobol);
+      let u2 = rand_dim(pix_hash, sid + b * 31u, d_base + 1u, use_sobol);
+      let u3 = rand_dim(pix_hash, sid + b * 31u, d_base + 2u, use_sobol);
+
+      if (h.mat == 1u) {
+        // Matte-satin dark architectural floor with NEE sun shadows
+        let alb = floor_albedo_rgb(p);
+        let sun_onb = build_onb(sc.sun_dir.xyz);
+        let sin_max = sqrt(max(1.0 - sc.sun_dir.w * sc.sun_dir.w, 1e-5));
+        let sr = sin_max * sqrt(u3);
+        let sphi = 2.0 * PI * u1;
+        let l_dir = normalize(sun_onb * vec3<f32>(sr * cos(sphi), sr * sin(sphi), sqrt(max(1.0 - sr * sr, 0.0))));
+        let ndl = max(dot(h.nrm, l_dir), 0.0);
+        if (ndl > 0.0) {
+          let sh = trace_scene(p + h.nrm * 1.5e-3, l_dir);
+          if (sh.mat == 0u) {
+            let solid_ang = 2.0 * PI * (1.0 - sc.sun_dir.w);
+            let sun_l = sc.sun_col.xyz * sc.sun_col.w;
+            let direct = (alb / PI) * sun_l * ndl * solid_ang;
+            rad = rad + select(thru * direct, thru * (dot(direct, vec3<f32>(0.3333)) * hero_rgb), dispersed);
+          }
+        }
+
+        let cos_o = abs(dot(rd, h.nrm));
+        let f_coat = 0.04 + 0.22 * pow(1.0 - cos_o, 5.0);
+        if (u3 < f_coat) {
+          let refl = reflect(rd, h.nrm);
+          rd = normalize(refl + cosine_hemisphere(h.nrm, u1, u2) * 0.12);
+          ro = p + h.nrm * 1.5e-3;
+        } else {
+          thru = thru * alb;
+          rd = cosine_hemisphere(h.nrm, u1, u2);
+          ro = p + h.nrm * 1.5e-3;
+        }
+      } else if (h.mat >= 2u && h.mat <= 5u) {
+        // Real dispersive dielectric crystal (Flint Prism, Diamond, Sapphire, Emerald)!
+        if (!h.front) {
+          let sig = spectral_absorb(h.mat, lam_nm);
+          thru = thru * exp(-sig * h.t);
+        }
+        let ior = sellmeier_ior(h.mat, lam_nm);
+        let eta = select(ior, 1.0 / ior, h.front);
+        let cos_i = min(dot(-rd, h.nrm), 1.0);
+        let sin2_t = eta * eta * max(1.0 - cos_i * cos_i, 0.0);
+        let r0 = ((1.0 - ior) / (1.0 + ior)) * ((1.0 - ior) / (1.0 + ior));
+        let fres = r0 + (1.0 - r0) * pow(1.0 - cos_i, 5.0);
+        let tir = sin2_t > 1.0;
+
+        if (tir || u1 < fres) {
+          rd = reflect(rd, h.nrm);
+          ro = p + h.nrm * 1.5e-3;
+          // Reflections off exterior crystal stay broadband until refracted; internal TIR stays spectral!
+          if (!h.front) { dispersed = true; }
+        } else {
+          rd = normalize(eta * rd + (eta * cos_i - sqrt(max(1.0 - sin2_t, 0.0))) * h.nrm);
+          ro = p - h.nrm * 1.5e-3;
+          dispersed = true;
+        }
+      } else if (h.mat == 6u || h.mat == 7u) {
+        let rough = select(0.05, 0.12, h.mat == 6u);
+        let metal = select(vec3<f32>(0.14, 0.15, 0.19), vec3<f32>(0.96, 0.74, 0.34), h.mat == 6u);
+        thru = thru * metal;
+        let refl = reflect(rd, h.nrm);
+        rd = normalize(refl + cosine_hemisphere(h.nrm, u1, u2) * rough);
+        ro = p + h.nrm * 1.5e-3;
+      }
+
+      if (max(thru.x, max(thru.y, thru.z)) < 1e-4) { break; }
+    }
+
+    rgb_sum = rgb_sum + min(rad, vec3<f32>(20.0));
+  }
+
+  let sample_rgb = rgb_sum / f32(spp);
+  if (frame_idx == 0u) {
+    accum[pix_idx] = vec4<f32>(sample_rgb, f32(spp));
+  } else {
+    let prev = accum[pix_idx];
+    let n_prev = prev.w;
+    let n_tot = n_prev + f32(spp);
+    let blended = (prev.xyz * n_prev + sample_rgb * f32(spp)) / n_tot;
+    accum[pix_idx] = vec4<f32>(blended, n_tot);
+  }
+}
+
+// ACES Filmic display shader + subtle split-screen divider line
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_blit(@builtin(vertex_index) vid: u32) -> VsOut {
+  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var out: VsOut;
+  out.pos = vec4<f32>(p[vid], 0.0, 1.0);
+  out.uv = vec2<f32>(p[vid].x * 0.5 + 0.5, 0.5 - p[vid].y * 0.5);
+  return out;
+}
+
+fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment
+fn fs_blit(in: VsOut) -> @location(0) vec4<f32> {
+  let W = sc.dims.x;
+  let H = sc.dims.y;
+  let px = min(u32(in.uv.x * f32(W)), W - 1u);
+  let py = min(u32(in.uv.y * f32(H)), H - 1u);
+  let hdr = accum[py * W + px].xyz * sc.cam_up.w;
+  var col = pow(aces_tonemap(hdr), vec3<f32>(1.0 / 2.2));
+  if (sc.dims.w == 2u && abs(in.uv.x - sc.sky_hor.w) < 0.0018) {
+    col = vec3<f32>(0.45, 0.88, 1.0);
+  }
+  return vec4<f32>(col, 1.0);
+}
+`;
+
+    const PRESETS = [
+      { // 0: Prism & Diamond (moody obsidian studio so rainbow spectrum glows vividly!)
+        yaw: 0.42, pitch: 0.34, dist: 4.55, target: [-0.28, 0.56, 0.05],
+        sun: [-0.74, 0.48, -0.46], sunCos: Math.cos(0.068), sunCol: [1.0, 0.96, 0.90], sunPow: 165.0,
+        zen: [0.025, 0.038, 0.075], hor: [0.06, 0.065, 0.085],
+      },
+      { // 1: Crown Jewels
+        yaw: 0.12, pitch: 0.32, dist: 3.85, target: [-0.25, 0.62, 0.0],
+        sun: [0.45, 0.78, -0.42], sunCos: Math.cos(0.075), sunCol: [1.0, 0.98, 0.95], sunPow: 140.0,
+        zen: [0.02, 0.03, 0.06], hor: [0.05, 0.05, 0.07],
+      },
+      { // 2: Emerald Sanctuary
+        yaw: -0.32, pitch: 0.36, dist: 4.35, target: [-0.22, 0.56, 0.0],
+        sun: [-0.62, 0.60, 0.50], sunCos: Math.cos(0.072), sunCol: [0.98, 0.96, 0.90], sunPow: 150.0,
+        zen: [0.02, 0.055, 0.07], hor: [0.06, 0.08, 0.075],
+      },
+      { // 3: Sunset Cathedral
+        yaw: 0.68, pitch: 0.25, dist: 4.55, target: [-0.25, 0.55, 0.0],
+        sun: [-0.88, 0.28, -0.38], sunCos: Math.cos(0.072), sunCol: [1.20, 0.68, 0.32], sunPow: 190.0,
+        zen: [0.04, 0.035, 0.09], hor: [0.22, 0.095, 0.055],
+      },
+    ];
+
+    async function main() {
+      const { device, adapter } = await requestOptimalDevice();
+      const wg = createWgNum(device, { shaderBaseUrl: "/shaders" });
+      const ctx = canvas.getContext("webgpu");
+      const fmt = navigator.gpu.getPreferredCanvasFormat();
+      ctx.configure({ device, format: fmt, alphaMode: "opaque" });
+
+      // Generate BOTH 16D Owen-Scrambled Sobol32 QMC & bit-exact Philox4x32-10 tables on GPU via wgRAND!
+      const SOBOL_PTS = 16384;
+      const SOBOL_DIMS = 16;
+      const totalSamples = SOBOL_PTS * SOBOL_DIMS; // 262,144 floats
+      const dirArr = buildSobol32DirectionTable(SOBOL_DIMS);
+      const dDir = device.createBuffer({ size: dirArr.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(dDir, 0, dirArr);
+
+      const dSobol = device.createBuffer({ size: totalSamples * 4, usage: GPUBufferUsage.STORAGE });
+      const dPhilox = device.createBuffer({ size: totalSamples * 4, usage: GPUBufferUsage.STORAGE });
+
+      const initEnc = device.createCommandEncoder();
+      const uS = await wg.rand.encodeSobol32(initEnc, { nPoints: SOBOL_PTS, dims: SOBOL_DIMS, dirTable: dDir, output: dSobol, offset: 1, scramble: true, scrambleSeed: 0x51A7BEEF });
+      const uP = await wg.rand.encodePhiloxUniform(initEnc, { nVec4: totalSamples >>> 2, output: dPhilox, seed: 0xCAFEBABE12345678n });
+      device.queue.submit([initEnc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      uS.destroy(); uP.destroy(); dDir.destroy();
+
+      const mod = device.createShaderModule({ label: "spectral_pathtrace", code: PATHTRACE_WGSL });
+      const tracePipe = device.createComputePipeline({ layout: "auto", compute: { module: mod, entryPoint: "pathtrace" } });
+      const blitPipe = device.createRenderPipeline({
+        layout: "auto",
+        vertex: { module: mod, entryPoint: "vs_blit" },
+        fragment: { module: mod, entryPoint: "fs_blit", targets: [{ format: fmt }] },
+        primitive: { topology: "triangle-list" },
+      });
+
+      const uBuf = device.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      let accumBuf = null, traceBG = null, blitBG = null;
+      let W = 0, H = 0;
+
+      let presetIdx = 0, samplerMode = 0, splitX = 0.5, dispScale = 1.25, exposure = 1.35, cap16 = false;
+      let yaw = PRESETS[0].yaw, pitch = PRESETS[0].pitch, dist = PRESETS[0].dist;
+      let frameIdx = 0, totalSpp = 0;
+      const SPP_PER_FRAME = 8;
+
+      function resetAccum() { frameIdx = 0; totalSpp = 0; }
+
+      function ensureSize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const nw = Math.max(320, Math.floor(window.innerWidth * dpr));
+        const nh = Math.max(240, Math.floor(window.innerHeight * dpr));
+        if (nw === W && nh === H) return;
+        W = nw; H = nh;
+        canvas.width = W; canvas.height = H;
+        accumBuf?.destroy();
+        accumBuf = device.createBuffer({ size: W * H * 16, usage: GPUBufferUsage.STORAGE });
+        traceBG = device.createBindGroup({
+          layout: tracePipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uBuf } },
+            { binding: 1, resource: { buffer: dSobol } },
+            { binding: 2, resource: { buffer: dPhilox } },
+            { binding: 3, resource: { buffer: accumBuf } },
+          ],
+        });
+        blitBG = device.createBindGroup({
+          layout: blitPipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uBuf } },
+            { binding: 3, resource: { buffer: accumBuf } },
+          ],
+        });
+        resetAccum();
+      }
+      ensureSize();
+      window.addEventListener("resize", ensureSize);
+
+      // Orbit & split-divider drag interaction
+      let dragging = false, lx = 0, ly = 0;
+      canvas.addEventListener("pointerdown", (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+      window.addEventListener("pointerup", () => { dragging = false; });
+      window.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lx, dy = e.clientY - ly;
+        lx = e.clientX; ly = e.clientY;
+        if (samplerMode === 2 && e.shiftKey) {
+          splitX = Math.max(0.05, Math.min(0.95, e.clientX / window.innerWidth));
+        } else {
+          yaw -= dx * 0.006;
+          pitch = Math.max(0.06, Math.min(1.35, pitch + dy * 0.006));
+        }
+        resetAccum();
+      });
+      canvas.addEventListener("wheel", (e) => {
+        dist = Math.max(2.0, Math.min(9.0, dist * (1 + e.deltaY * 0.0008)));
+        resetAccum();
+      }, { passive: true });
+
+      document.querySelectorAll("[data-preset]").forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll("[data-preset]").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          presetIdx = Number(btn.dataset.preset);
+          const pr = PRESETS[presetIdx];
+          yaw = pr.yaw; pitch = pr.pitch; dist = pr.dist;
+          resetAccum();
+        };
+      });
+      document.querySelectorAll("[data-sampler]").forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll("[data-sampler]").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          samplerMode = Number(btn.dataset.sampler);
+          splitTag.style.display = samplerMode === 2 ? "flex" : "none";
+          resetAccum();
+        };
+      });
+      document.getElementById("sl-disp").oninput = (e) => { dispScale = Number(e.target.value); document.getElementById("val-disp").textContent = dispScale.toFixed(2) + "x"; resetAccum(); };
+      document.getElementById("sl-exp").oninput = (e) => { exposure = Number(e.target.value); document.getElementById("val-exp").textContent = exposure.toFixed(2); };
+      document.getElementById("chk-freeze").onchange = (e) => { cap16 = e.target.checked; resetAccum(); };
+
+      // Allow URL ?preset=N&sampler=M&cap16=1 for deterministic screenshots
+      const qp = new URLSearchParams(window.location.search);
+      if (qp.has("preset")) { presetIdx = Number(qp.get("preset")) % PRESETS.length; yaw = PRESETS[presetIdx].yaw; pitch = PRESETS[presetIdx].pitch; dist = PRESETS[presetIdx].dist; }
+      if (qp.has("sampler")) { samplerMode = Number(qp.get("sampler")); splitTag.style.display = samplerMode === 2 ? "flex" : "none"; }
+      if (qp.get("cap16") === "1") { cap16 = true; document.getElementById("chk-freeze").checked = true; }
+
+      let lastT = performance.now(), fps = 60;
+      const uData = new ArrayBuffer(160);
+      const f32 = new Float32Array(uData);
+      const u32 = new Uint32Array(uData);
+
+      function frame(now) {
+        const dt = now - lastT; lastT = now;
+        fps = fps * 0.9 + (1000 / Math.max(dt, 1)) * 0.1;
+
+        const pr = PRESETS[presetIdx];
+        const tgt = pr.target;
+        const cx = tgt[0] + dist * Math.cos(pitch) * Math.sin(yaw);
+        const cy = tgt[1] + dist * Math.sin(pitch);
+        const cz = tgt[2] + dist * Math.cos(pitch) * Math.cos(yaw);
+        let fx = tgt[0] - cx, fy = tgt[1] - cy, fz = tgt[2] - cz;
+        const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+        let rx = -fz, ry = 0, rz = fx;
+        const rl = Math.hypot(rx, rz); rx /= rl; rz /= rl;
+        const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+
+        const sl = Math.hypot(pr.sun[0], pr.sun[1], pr.sun[2]);
+        f32[0] = cx; f32[1] = cy; f32[2] = cz; f32[3] = Math.tan(24 * Math.PI / 180);
+        f32[4] = rx; f32[5] = ry; f32[6] = rz; f32[7] = W / H;
+        f32[8] = ux; f32[9] = uy; f32[10] = uz; f32[11] = exposure;
+        f32[12] = fx; f32[13] = fy; f32[14] = fz; f32[15] = dispScale;
+        f32[16] = pr.sun[0] / sl; f32[17] = pr.sun[1] / sl; f32[18] = pr.sun[2] / sl; f32[19] = pr.sunCos;
+        f32[20] = pr.sunCol[0]; f32[21] = pr.sunCol[1]; f32[22] = pr.sunCol[2]; f32[23] = pr.sunPow;
+        f32[24] = pr.zen[0]; f32[25] = pr.zen[1]; f32[26] = pr.zen[2]; f32[27] = presetIdx;
+        f32[28] = pr.hor[0]; f32[29] = pr.hor[1]; f32[30] = pr.hor[2]; f32[31] = splitX;
+        u32[32] = W; u32[33] = H; u32[34] = frameIdx; u32[35] = samplerMode;
+        u32[36] = SOBOL_PTS; u32[37] = SOBOL_DIMS; u32[38] = SPP_PER_FRAME; u32[39] = 0;
+
+        device.queue.writeBuffer(uBuf, 0, uData);
+        const enc = device.createCommandEncoder();
+
+        if (!cap16 || totalSpp < 16) {
+          const cp = enc.beginComputePass();
+          cp.setPipeline(tracePipe);
+          cp.setBindGroup(0, traceBG);
+          cp.dispatchWorkgroups(Math.ceil(W / 8), Math.ceil(H / 8));
+          cp.end();
+          frameIdx++;
+          totalSpp += SPP_PER_FRAME;
+        }
+
+        const rp = enc.beginRenderPass({
+          colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+        });
+        rp.setPipeline(blitPipe);
+        rp.setBindGroup(0, blitBG);
+        rp.draw(3);
+        rp.end();
+        device.queue.submit([enc.finish()]);
+
+        const modeName = ["Owen-Sobol32 QMC", "Philox4x32-10 PRNG", "Split: Philox | Sobol32"][samplerMode];
+        statsEl.textContent = `${W}×${H} · ${fps.toFixed(0)} FPS · ${totalSpp} SPP\nSampler: ${modeName} (wgRAND)\nDrag to orbit · Scroll to zoom`;
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+
+    main().catch((e) => { statsEl.textContent = "WebGPU Error: " + e.message; console.error(e); });
+  </script>
+</body>
+</html>

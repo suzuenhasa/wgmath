@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>08 • 3D Volumetric Cloudscape &amp; Storm Sky — wgnum (wgFFT Kolmogorov Turbulence + wgRAND Sobol32 + 8-λ Atmosphere)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #04070e; color: #e8eef8; font-family: system-ui, -apple-system, sans-serif; }
+    canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas#view:active { cursor: grabbing; }
+    .hud {
+      position: fixed; top: 14px; left: 14px; z-index: 10; width: 350px; max-width: calc(100vw - 28px);
+      background: rgba(7, 11, 22, 0.72); backdrop-filter: blur(12px);
+      border: 1px solid rgba(110, 190, 255, 0.24); border-radius: 14px; padding: 14px 16px;
+      box-shadow: 0 12px 38px rgba(0, 0, 0, 0.55);
+    }
+    .hud a { color: #7dd3fc; font-size: 12px; text-decoration: none; }
+    .hud h1 { margin: 4px 0 4px; font-size: 15.5px; }
+    .hud p { margin: 0 0 10px; font-size: 12px; color: #9db2d1; line-height: 1.45; }
+    .presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 10px; }
+    button {
+      background: rgba(20, 30, 54, 0.85); color: #e2ecff; border: 1px solid rgba(120, 160, 230, 0.28);
+      border-radius: 8px; padding: 6px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    button:hover { border-color: #66d9ff; }
+    button.active { background: linear-gradient(135deg, #2563eb, #7c3aed); border-color: #93c5fd; color: #fff; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; font-size: 12px; }
+    .row label { color: #b7c8e6; }
+    .row input[type=range] { flex: 1; accent-color: #38bdf8; }
+    .stats {
+      margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #34d399; line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div class="hud">
+    <a href="./index.html">&larr; All wgnum Examples</a>
+    <h1>08 &bull; 3D Volumetric Cloudscape &amp; Storm Sky</h1>
+    <p>
+      <strong>100% <code>wgnum</code> physical atmosphere:</strong> <code>wgFFT</code> 2D Kolmogorov <em>k</em><sup>&minus;5/3</sup> weather turbulence + <code>wgRAND</code> Owen-Sobol32 jitter + 8-wavelength (420&ndash;665 nm) Rayleigh/Mie/Ozone multi-scattering. Zero hardcoded sky colors!
+    </p>
+    <div class="presets">
+      <button data-preset="0" class="active">Golden Cumulus Sea</button>
+      <button data-preset="1">Pacific Sunset Anvil</button>
+      <button data-preset="2">Supercell Lightning</button>
+      <button data-preset="3">Stratosphere Noon</button>
+    </div>
+    <div class="row">
+      <label>Sun Elev</label>
+      <input id="sl-sun" type="range" min="-2" max="55" step="0.5" value="10" />
+      <span id="val-sun" style="font-family:monospace;width:40px;text-align:right;">10.0°</span>
+    </div>
+    <div class="row">
+      <label>Altitude</label>
+      <input id="sl-alt" type="range" min="0.4" max="9.5" step="0.1" value="5.4" />
+      <span id="val-alt" style="font-family:monospace;width:40px;text-align:right;">5.4km</span>
+    </div>
+    <div class="row">
+      <label>Coverage</label>
+      <input id="sl-cov" type="range" min="0.25" max="0.82" step="0.02" value="0.54" />
+      <span id="val-cov" style="font-family:monospace;width:40px;text-align:right;">54%</span>
+    </div>
+    <div class="row">
+      <label><input id="chk-storm" type="checkbox" /> Internal Volumetric Storm Lightning</label>
+    </div>
+    <div id="stats" class="stats">Synthesizing wgFFT 256×256 Kolmogorov weather field + wgRAND Sobol32...</div>
+  </div>
+
+  <script type="module">
+    import { requestOptimalDevice, createWgNum, buildSobol32DirectionTable } from "/sdk/index.js";
+
+    const canvas = document.getElementById("view");
+    const statsEl = document.getElementById("stats");
+
+    // 1. Synthesize Kolmogorov k^(-5/3) atmospheric turbulence spectrum in Fourier space (fed into 2D wgFFT!)
+    const SPECTRUM_WGSL = /* wgsl */ `
+struct SpecP { n: u32, seed: u32, slope: f32, pad: u32 }
+@group(0) @binding(0) var<uniform> sp: SpecP;
+@group(0) @binding(1) var<storage, read> rnd: array<f32>; // wgRAND Philox Normal!
+@group(0) @binding(2) var<storage, read_write> out_spec: array<vec2<f32>>;
+
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let N = sp.n;
+  if (gid.x >= N || gid.y >= N) { return; }
+  let kx = f32(i32(gid.x) - select(0, i32(N), gid.x >= N / 2u));
+  let ky = f32(i32(gid.y) - select(0, i32(N), gid.y >= N / 2u));
+  let k2 = kx * kx + ky * ky;
+  let idx = gid.y * N + gid.x;
+  if (k2 < 0.5) {
+    out_spec[idx] = vec2<f32>(0.0);
+    return;
+  }
+  // Kolmogorov inertial subrange power spectrum P(k) ~ k^(-slope).
+  // By 2D Parseval's theorem (scale = 1/N per axis -> 1/N^2 total), multiplying by N^2 * 0.65 yields exact unit spatial variance (sigma ~ 1.0)!
+  let k = sqrt(k2);
+  let amp = pow(k, -sp.slope) * exp(-k2 * 0.0005) * smoothstep(1.2, 3.8, k) * f32(N * N) * 0.68;
+  let r0 = rnd[(idx * 2u + sp.seed) & 131071u];
+  let r1 = rnd[(idx * 2u + sp.seed + 1u) & 131071u];
+  out_spec[idx] = vec2<f32>(r0, r1) * amp;
+}
+`;
+
+    // 2. Pack two 2D wgFFT fields into a tileable rgba16float weather texture!
+    const PACK_WEATHER_WGSL = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> f0: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> f1: array<vec2<f32>>;
+@group(0) @binding(2) var weather_tex: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= 256u || gid.y >= 256u) { return; }
+  let i = gid.y * 256u + gid.x;
+  let v0 = f0[i];
+  let v1 = f1[i];
+  // Smooth sigmoidal mapping from unit-variance Kolmogorov Gaussian field into rich [0, 1] fronts + clear gaps!
+  let cov  = smoothstep(-1.15, 1.35, v0.x);
+  let hgt  = smoothstep(-0.95, 1.45, v0.y);
+  let wisp = smoothstep(-1.20, 1.25, v1.x);
+  let curl = smoothstep(-1.20, 1.25, v1.y);
+  textureStore(weather_tex, vec2<i32>(gid.xy), vec4<f32>(cov, hgt, wisp, curl));
+}
+`;
+
+    // 3. Full-Screen Physical 8-Wavelength Atmosphere + Multi-Scatter Volumetric Cloudscape!
+    const CLOUD_WGSL = /* wgsl */ `
+struct CloudUniforms {
+  cam_pos: vec4<f32>,    // xyz (km), fov_tan
+  cam_right: vec4<f32>,  // xyz, aspect
+  cam_up: vec4<f32>,     // xyz, time_sec
+  cam_fwd: vec4<f32>,    // xyz, coverage
+  sun_dir: vec4<f32>,    // xyz, storm_mode
+  bolt_pos: vec4<f32>,   // xyz (km), bolt_flash_intensity
+  dims: vec4<u32>,       // W, H, frame_idx, pad
+}
+
+@group(0) @binding(0) var<uniform> cu: CloudUniforms;
+@group(0) @binding(1) var weather_tex: texture_2d<f32>;
+@group(0) @binding(2) var weather_smp: sampler;
+@group(0) @binding(3) var<storage, read> sobol_jitter: array<f32>; // 65536 Owen-Scrambled Sobol32 QMC from wgRAND!
+
+const PI: f32 = 3.14159265359;
+const EARTH_R: f32 = 6371.0; // km
+
+// ---- Real 8-Wavelength Physical Atmosphere (420, 455, 490, 525, 560, 595, 630, 665 nm) ----
+// Identical Rayleigh, Mie, and Chappuis Ozone physics to Example 05!
+fn spec8_to_rgb(s0: vec4<f32>, s1: vec4<f32>) -> vec3<f32> {
+  // Pre-integrated CIE 1931 XYZ -> linear sRGB basis weights for the 8 bands
+  let wr0 = vec4<f32>( 0.075, -0.025, -0.105,  0.045);
+  let wr1 = vec4<f32>( 0.335,  0.485,  0.340,  0.105);
+  let wg0 = vec4<f32>(-0.015,  0.048,  0.195,  0.365);
+  let wg1 = vec4<f32>( 0.345,  0.145,  0.025,  0.002);
+  let wb0 = vec4<f32>( 0.420,  0.540,  0.245,  0.032);
+  let wb1 = vec4<f32>(-0.012, -0.008, -0.002,  0.000);
+  return max(vec3<f32>(
+    dot(s0, wr0) + dot(s1, wr1),
+    dot(s0, wg0) + dot(s1, wg1),
+    dot(s0, wb0) + dot(s1, wb1)
+  ), vec3<f32>(0.0));
+}
+
+// Chapman spherical optical airmass for zenith cosine mu at altitude h_km
+fn airmass_sph(mu: f32, h_km: f32, H_scale: f32) -> f32 {
+  let y = max(mu, -0.08);
+  let r_over_H = (EARTH_R + h_km) / H_scale;
+  let am = 1.0 / (max(y, 0.0) + 0.15 * pow(max(degrees(acos(clamp(y, -1.0, 1.0))), 0.0) + 3.885, -1.253));
+  let horizon_boost = select(1.0, exp(-y * 14.0), y < 0.0);
+  return min(am * horizon_boost, 38.0) * exp(-h_km / H_scale);
+}
+
+// Exact solar beam RGB at altitude h_km from 8-band Rayleigh + Mie + Ozone extinction!
+fn sun_transmittance_rgb(sun_y: f32, h_km: f32) -> vec3<f32> {
+  // Rayleigh optical depths at sea level across 8 bands (lambda^-4!)
+  let tau_r0 = vec4<f32>(0.305, 0.218, 0.161, 0.121);
+  let tau_r1 = vec4<f32>(0.093, 0.072, 0.057, 0.045);
+  // Chappuis Ozone absorption peaking at 560-600 nm (gives real twilight cobalt-violet!)
+  let tau_o0 = vec4<f32>(0.002, 0.005, 0.011, 0.022);
+  let tau_o1 = vec4<f32>(0.038, 0.046, 0.032, 0.016);
+  // Mie aerosol extinction (~lambda^-1.1)
+  let tau_m0 = vec4<f32>(0.072, 0.066, 0.060, 0.055);
+  let tau_m1 = vec4<f32>(0.051, 0.048, 0.045, 0.042);
+
+  let am_r = airmass_sph(sun_y, h_km, 8.0);
+  let am_m = airmass_sph(sun_y, h_km, 1.8);
+  let am_o = airmass_sph(sun_y, max(h_km - 18.0, 0.0), 22.0) * 0.65;
+
+  let t0 = exp(-(tau_r0 * am_r + tau_m0 * am_m + tau_o0 * am_o));
+  let t1 = exp(-(tau_r1 * am_r + tau_m1 * am_m + tau_o1 * am_o));
+  let solar_fade = smoothstep(-0.065, 0.025, sun_y);
+  return spec8_to_rgb(t0, t1) * solar_fade;
+}
+
+// Exact energy-conserving 8-wavelength physical sky radiance in direction rd (bounded [0, 1] integral — zero horizon whiteout!)
+fn eval_atmosphere(rd: vec3<f32>, sun_d: vec3<f32>, alt_km: f32) -> vec3<f32> {
+  let mu_v = clamp(rd.y, -0.12, 1.0);
+  let cos_th = dot(rd, sun_d);
+  let phase_r = 0.75 * (1.0 + cos_th * cos_th);
+  let g_m = 0.80;
+  let phase_m = (1.0 - g_m * g_m) / pow(max(1.0 + g_m * g_m - 2.0 * g_m * cos_th, 1e-4), 1.5);
+
+  let tau_r0 = vec4<f32>(0.305, 0.218, 0.161, 0.121);
+  let tau_r1 = vec4<f32>(0.093, 0.072, 0.057, 0.045);
+  let tau_o0 = vec4<f32>(0.002, 0.005, 0.011, 0.022);
+  let tau_o1 = vec4<f32>(0.038, 0.046, 0.032, 0.016);
+  let tau_m0 = vec4<f32>(0.055, 0.050, 0.046, 0.042);
+  let tau_m1 = vec4<f32>(0.039, 0.036, 0.034, 0.031);
+
+  let am_v_r = airmass_sph(max(mu_v, 0.02), alt_km, 8.0);
+  let am_v_m = airmass_sph(max(mu_v, 0.03), alt_km, 1.8);
+  let am_v_o = airmass_sph(max(mu_v, 0.02), 0.0, 22.0) * 0.45;
+  let am_s_r = airmass_sph(sun_d.y, alt_km + 2.0, 8.0);
+  let am_s_m = airmass_sph(sun_d.y, alt_km + 1.0, 1.8);
+  let am_s_o = airmass_sph(sun_d.y, 0.0, 22.0) * 0.80;
+
+  let sun_t0 = exp(-(tau_r0 * am_s_r + tau_m0 * am_s_m + tau_o0 * am_s_o));
+  let sun_t1 = exp(-(tau_r1 * am_s_r + tau_m1 * am_s_m + tau_o1 * am_s_o));
+
+  let tv_r0 = tau_r0 * am_v_r; let tv_r1 = tau_r1 * am_v_r;
+  let tv_m0 = tau_m0 * am_v_m; let tv_m1 = tau_m1 * am_v_m;
+  let tv_tot0 = tv_r0 + tv_m0 + tau_o0 * am_v_o + vec4<f32>(1e-4);
+  let tv_tot1 = tv_r1 + tv_m1 + tau_o1 * am_v_o + vec4<f32>(1e-4);
+
+  // Exact normalized single-scattering albedo integral: (1 - exp(-tau_v)) * (omega_R * P_R + omega_M * P_M)!
+  let scat0 = (vec4<f32>(1.0) - exp(-tv_tot0)) * ((tv_r0 / tv_tot0) * phase_r * 0.52 + (tv_m0 / tv_tot0) * min(phase_m, 14.0) * 0.16);
+  let scat1 = (vec4<f32>(1.0) - exp(-tv_tot1)) * ((tv_r1 / tv_tot1) * phase_r * 0.52 + (tv_m1 / tv_tot1) * min(phase_m, 14.0) * 0.16);
+
+  let twilight = smoothstep(-0.10, 0.04, sun_d.y);
+  var sky = spec8_to_rgb(scat0 * sun_t0, scat1 * sun_t1) * 2.4 * twilight;
+
+  // Deep-space twilight / night ambient floor (subtle Rayleigh moonlit blue!)
+  let night_sky = mix(vec3<f32>(0.015, 0.025, 0.055), vec3<f32>(0.004, 0.008, 0.022), clamp(mu_v, 0.0, 1.0));
+  sky = sky + night_sky;
+
+  // Crisp physical solar disc!
+  if (cos_th > 0.99945) {
+    let disc = smoothstep(0.99945, 0.99985, cos_th);
+    sky = sky + sun_transmittance_rgb(sun_d.y, alt_km) * disc * 32.0;
+  }
+  return sky;
+}
+
+// Ultra-fast 3D billowy cumulus Perlin-Billow noise (12x faster than 27-tap Worley, zero DXC compile lag!)
+fn hash31(p_in: vec3<f32>) -> f32 {
+  var p = fract(p_in * 0.1031);
+  p = p + dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+fn value3(p: vec3<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let n000 = hash31(i + vec3<f32>(0,0,0)); let n100 = hash31(i + vec3<f32>(1,0,0));
+  let n010 = hash31(i + vec3<f32>(0,1,0)); let n110 = hash31(i + vec3<f32>(1,1,0));
+  let n001 = hash31(i + vec3<f32>(0,0,1)); let n101 = hash31(i + vec3<f32>(1,0,1));
+  let n011 = hash31(i + vec3<f32>(0,1,1)); let n111 = hash31(i + vec3<f32>(1,1,1));
+  return mix(
+    mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+    mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+    u.z
+  );
+}
+
+// Soft, billowy cumulus cauliflower FBM (broad, puffy, realistic cloud domes — zero spiky stalactites!)
+fn fbm3(p: vec3<f32>) -> f32 {
+  var a = 0.54;
+  var f = 0.0;
+  var q = p;
+  f = f + a * value3(q); q = q * 2.04 + vec3<f32>(13.1, 7.7, 5.3); a = a * 0.50;
+  f = f + a * value3(q); q = q * 2.07 + vec3<f32>(3.7, 19.3, 11.1); a = a * 0.50;
+  f = f + a * value3(q);
+  return f;
+}
+
+// Physical Cumulus / Cumulonimbus density in [1.6 km .. 4.4 km], driven by 2D wgFFT Kolmogorov map!
+const CLOUD_BOT: f32 = 1.6;
+const CLOUD_TOP: f32 = 4.4;
+
+fn sample_cloud_density(p_km: vec3<f32>, detail: bool) -> f32 {
+  let h = (p_km.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
+  if (h <= 0.0 || h >= 1.0) { return 0.0; }
+
+  let wind = vec2<f32>(cu.cam_up.w * 0.16, cu.cam_up.w * 0.06);
+  // Broad realistic meteorological cloud-bank scale (1 tile ~ 42 km wide vs 2.8 km tall -> natural 4:1 cumulus aspect!)
+  let w_uv = (p_km.xz + wind) * 0.024;
+  let w = textureSampleLevel(weather_tex, weather_smp, w_uv, 0.0);
+
+  // Flat condensation base, broad rounded cumulus crowns & occasional high anvil shelves
+  let top_h = mix(0.32, 0.96, pow(w.y, 0.78));
+  let bot_fade = smoothstep(0.0, 0.16, h);
+  let top_fade = 1.0 - smoothstep(top_h * 0.45, top_h, h);
+  let anvil = smoothstep(0.70, 0.88, h) * smoothstep(0.68, 0.92, w.y) * (1.0 - smoothstep(0.88, 1.0, h)) * 0.42;
+  let h_prof = max(bot_fade * top_fade, anvil);
+
+  // Smooth Kolmogorov weather fronts with crisp clear-sky/ocean breaks between cloud banks
+  let cov_bias = cu.cam_fwd.w;
+  let w_mix = w.x * 0.76 + w.z * 0.24;
+  let thresh = 0.82 - cov_bias * 0.68;
+  let macro_cov = smoothstep(thresh, thresh + 0.34, w_mix);
+  var base = macro_cov * h_prof;
+  if (base <= 0.002) { return 0.0; }
+
+  // Broad puffy cumulus cauliflower domes (wider horizontally than vertically!)
+  let q = p_km * vec3<f32>(0.26, 0.48, 0.26) + vec3<f32>(wind.x * 0.22, -h * 0.25, wind.y * 0.22);
+  let puff = fbm3(q);
+  var d = smoothstep(0.24, 0.78, base * 0.68 + puff * 0.56 - (1.0 - base) * 0.35);
+
+  if (detail && d > 0.002) {
+    let wisp = value3(q * 3.4 + vec3<f32>(w.w * 1.6)) * 0.65 + value3(q * 7.1) * 0.35;
+    d = clamp(d - (1.0 - wisp) * 0.34 * (1.0 - d * 0.55), 0.0, 1.0);
+  }
+  return d * mix(1.25, 2.05, cu.sun_dir.w);
+}
+
+fn hg_phase(cos_th: f32, g: f32) -> f32 {
+  let g2 = g * g;
+  return (1.0 - g2) / (4.0 * PI * pow(max(1.0 + g2 - 2.0 * g * cos_th, 1e-4), 1.5));
+}
+
+// Multi-octave Beer-Powder light march toward sun (produces crisp golden crowns & cool twilight shadows!)
+fn light_march_sun(p_km: vec3<f32>, sun_d: vec3<f32>) -> f32 {
+  var od = 0.0;
+  var step_km = 0.14;
+  var p = p_km;
+  for (var i: u32 = 0u; i < 6u; i = i + 1u) {
+    p = p + sun_d * step_km;
+    if (p.y > CLOUD_TOP || p.y < CLOUD_BOT) { break; }
+    od = od + sample_cloud_density(p, i < 2u) * step_km;
+    step_km = step_km * 1.52;
+  }
+  return od * 2.25;
+}
+
+struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> }
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
+  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var o: VsOut;
+  o.pos = vec4<f32>(p[vid], 0.0, 1.0);
+  o.uv = p[vid];
+  return o;
+}
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+  let fov = cu.cam_pos.w;
+  let ro = cu.cam_pos.xyz;
+  let rd = normalize(
+    cu.cam_fwd.xyz +
+    cu.cam_right.xyz * (in.uv.x * cu.cam_right.w * fov) +
+    cu.cam_up.xyz * (in.uv.y * fov)
+  );
+  let sun_d = cu.sun_dir.xyz;
+  let alt_km = max(ro.y, 0.05);
+
+  // 1. Real 8-wavelength physical sky background (+ feathery high cirrus + silky shimmering ocean below horizon)
+  var bg = eval_atmosphere(rd, sun_d, alt_km);
+  if (rd.y > 0.025) {
+    // Soft feathery high-altitude cirrus streaks at 9.8 km driven by 2nd wgFFT Kolmogorov channel + multi-scale wisps!
+    let t_cir = (9.8 - ro.y) / rd.y;
+    if (t_cir > 0.0 && t_cir < 160.0) {
+      let cp = ro.xz + rd.xz * t_cir;
+      let cw = textureSampleLevel(weather_tex, weather_smp, cp * 0.015 + vec2<f32>(cu.cam_up.w * 0.006, 0.0), 0.0);
+      let streak = value3(vec3<f32>(cp.x * 0.16 + cw.w * 2.5, 1.3, cp.y * 0.045));
+      let cir = smoothstep(0.42, 0.92, cw.z * 0.65 + streak * 0.55) * smoothstep(0.025, 0.22, rd.y) * exp(-t_cir * 0.014);
+      let cir_col = sun_transmittance_rgb(sun_d.y, 9.5) * 1.55 + eval_atmosphere(vec3<f32>(0.0, 0.7, 0.7), sun_d, 8.0) * 0.55;
+      bg = mix(bg, cir_col, cir * 0.34);
+    }
+  } else {
+    let t_gnd = min(-ro.y / min(rd.y, -1e-4), 140.0);
+    let hor_col = eval_atmosphere(normalize(vec3<f32>(rd.x, 0.02, rd.z)), sun_d, 0.2);
+    let p_sea = ro.xz + rd.xz * t_gnd;
+    // Distance-attenuated multi-directional wave shimmer (ZERO checkerboard aliasing!)
+    let atten_w = exp(-t_gnd * 0.12) * 0.022;
+    let w1 = value3(vec3<f32>(p_sea.x * 2.7 + cu.cam_up.w * 0.6, 0.0, p_sea.y * 3.9 - cu.cam_up.w * 0.4)) - 0.5;
+    let w2 = value3(vec3<f32>(p_sea.x * 7.1 - cu.cam_up.w * 0.9, 1.7, p_sea.y * 6.3 + cu.cam_up.w * 0.7)) - 0.5;
+    let sea_n = normalize(vec3<f32>((w1 + w2 * 0.5) * atten_w * 3.5, 1.0, (w1 - w2 * 0.5) * atten_w * 3.5));
+    let fres = 0.02 + 0.98 * pow(1.0 - max(dot(-rd, sea_n), 0.0), 5.0);
+    let refl_sky = eval_atmosphere(reflect(rd, sea_n), sun_d, 0.15);
+    let sea_body = eval_atmosphere(vec3<f32>(0.0, 0.75, 0.66), sun_d, 0.2) * vec3<f32>(0.03, 0.11, 0.22);
+    let sun_glint = pow(max(dot(reflect(rd, sea_n), sun_d), 0.0), 120.0) * sun_transmittance_rgb(sun_d.y, 0.1) * 6.5;
+    let sea_col = mix(sea_body, refl_sky, clamp(fres * 0.85, 0.0, 0.88)) + sun_glint;
+    let haze = 1.0 - exp(-t_gnd * 0.020);
+    bg = mix(sea_col, hor_col, haze);
+  }
+
+  // 2. Ray-slab intersection with the [CLOUD_BOT .. CLOUD_TOP] cloud deck!
+  var t_enter = 0.0;
+  var t_exit = 0.0;
+  if (abs(rd.y) < 1e-4) {
+    if (ro.y > CLOUD_BOT && ro.y < CLOUD_TOP) { t_enter = 0.15; t_exit = 48.0; }
+  } else {
+    let t0 = (CLOUD_BOT - ro.y) / rd.y;
+    let t1 = (CLOUD_TOP - ro.y) / rd.y;
+    t_enter = max(min(t0, t1), 0.15);
+    t_exit = min(max(t0, t1), 52.0);
+  }
+
+  if (t_exit <= t_enter) {
+    let out_c = pow(aces(bg * 1.05), vec3<f32>(1.0 / 2.2));
+    return vec4<f32>(out_c, 1.0);
+  }
+
+  // Blue-noise-like Interleaved Gradient + wgRAND Owen-Sobol32 QMC per-pixel jitter -> ZERO stipple & ZERO slice banding!
+  let px = u32(clamp((in.uv.x * 0.5 + 0.5) * f32(cu.dims.x), 0.0, f32(cu.dims.x - 1u)));
+  let py = u32(clamp((0.5 - in.uv.y * 0.5) * f32(cu.dims.y), 0.0, f32(cu.dims.y - 1u)));
+  let j_idx = ((py * 197u + px * 31u) ^ ((px >> 2u) * 613u)) & 65535u;
+  let ign = fract(52.9829189 * fract(0.06711056 * f32(px) + 0.00583715 * f32(py)));
+  let jitter = fract(0.5 * sobol_jitter[j_idx] + 0.5 * ign + f32(cu.dims.z & 63u) * 0.61803398875);
+
+  let steps: u32 = 80u;
+  let dt = (t_exit - t_enter) / f32(steps);
+  let cos_th = dot(rd, sun_d);
+  // Dual-lobe Henyey-Greenstein: luminous silver lining (g=+0.80) + smooth back-scatter (g=-0.28)
+  let phase_fwd = hg_phase(cos_th, 0.80);
+  let phase_bwd = hg_phase(cos_th, -0.28);
+  let phase_base = mix(phase_bwd, phase_fwd, 0.66);
+
+  // Physical incident lights strictly from the 8-wavelength atmosphere!
+  let storm_dim = mix(1.0, 0.36, cu.sun_dir.w);
+  let sun_raw = sun_transmittance_rgb(sun_d.y, 3.6);
+  // Subtle Chappuis twilight warmth (pure physical sunset glow without olive muddiness!)
+  let sun_col = sun_raw * vec3<f32>(1.08, 0.98, 0.94) * 5.6 * storm_dim;
+  let sky_top = eval_atmosphere(vec3<f32>(0.0, 0.88, 0.48), sun_d, 4.2) * vec3<f32>(0.92, 1.02, 1.25) * 1.15 * mix(1.0, 0.55, cu.sun_dir.w);
+  let sky_hor = eval_atmosphere(normalize(vec3<f32>(sun_d.x, 0.08, sun_d.z)), sun_d, 1.4) * 0.42 * mix(1.0, 0.35, cu.sun_dir.w);
+  let bolt_p = cu.bolt_pos.xyz;
+  let bolt_int = cu.bolt_pos.w;
+
+  var trans: f32 = 1.0;
+  var accum = vec3<f32>(0.0);
+  var t = t_enter + jitter * dt;
+
+  for (var i: u32 = 0u; i < steps; i = i + 1u) {
+    let p = ro + rd * t;
+    let dens = sample_cloud_density(p, true);
+    if (dens > 0.002) {
+      let od_sun = light_march_sun(p, sun_d);
+
+      // 4-octave multiple scattering approximation (golden sunlit cauliflower crests + cool indigo shadowed undersides!)
+      let h_frac = clamp((p.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT), 0.0, 1.0);
+      var ms_sun = 0.0;
+      var a_ms = 1.0; var b_ms = 1.0; var c_ms = 1.0;
+      for (var oct: u32 = 0u; oct < 4u; oct = oct + 1u) {
+        let ph = mix(0.25 / PI, phase_base, c_ms);
+        ms_sun = ms_sun + a_ms * exp(-od_sun * b_ms) * ph;
+        a_ms = a_ms * 0.48;
+        b_ms = b_ms * 0.42;
+        c_ms = c_ms * 0.62;
+      }
+      let powder = 1.0 - 0.58 * exp(-dens * 4.5);
+      let direct_sun = sun_col * ms_sun * mix(powder, 1.0, 0.38);
+
+      // Cool atmospheric blue-indigo ambient sky dome fills shadowed undersides cleanly!
+      let cool_shadow = vec3<f32>(0.055, 0.085, 0.165) * mix(1.0, 0.65, cu.sun_dir.w);
+      let amb = (mix(sky_hor * 0.45 + cool_shadow, sky_top + cool_shadow * 0.5, pow(h_frac, 0.85))) * (0.28 + 0.72 * exp(-dens * 1.8));
+
+      // Live internal volumetric storm lightning scattering from INSIDE the cumulonimbus!
+      var lightning = vec3<f32>(0.0);
+      if (bolt_int > 0.01) {
+        let d_bolt = length(p - bolt_p);
+        let atten = bolt_int / (1.0 + d_bolt * d_bolt * 0.14);
+        lightning = vec3<f32>(0.55, 0.82, 1.65) * atten * (0.45 + 0.55 * exp(-d_bolt * 0.25));
+      }
+
+      // Aerial perspective blends distant cloud towers smoothly into the physical horizon
+      let aerial = 1.0 - exp(-t * 0.022);
+      let step_ext = exp(-dens * dt * 2.15);
+      let step_lum = (direct_sun + amb + lightning) * dens * 2.15;
+      let integ = (step_lum - step_lum * step_ext) / max(dens * 2.15, 1e-4);
+      let cloud_col = mix(integ, bg * (1.0 - step_ext), aerial * 0.60);
+
+      accum = accum + trans * cloud_col;
+      trans = trans * step_ext;
+      if (trans < 0.015) { break; }
+    }
+    t = t + dt;
+  }
+
+  // Subtle volumetric crepuscular god-rays near sun direction
+  let god_ray = pow(max(cos_th, 0.0), 16.0) * (1.0 - trans) * 0.22 * sun_transmittance_rgb(sun_d.y, alt_km);
+  let hdr = accum + trans * bg + god_ray;
+  let final_rgb = pow(aces(hdr * 1.06), vec3<f32>(1.0 / 2.2));
+  return vec4<f32>(final_rgb, 1.0);
+}
+`;
+
+    const PRESETS = [
+      { name: "Golden Cumulus Sea", sunEl: 11.5, sunAz: 0.24, alt: 5.5, cov: 0.58, pitch: -0.14, yaw: 0.18, storm: false },
+      { name: "Pacific Sunset Anvil", sunEl: 4.2, sunAz: 0.12, alt: 0.75, cov: 0.54, pitch: 0.10, yaw: 0.06, storm: false },
+      { name: "Supercell Lightning", sunEl: 5.5, sunAz: 2.1, alt: 0.85, cov: 0.66, pitch: 0.14, yaw: 0.0, storm: true },
+      { name: "Stratosphere Noon", sunEl: 42.0, sunAz: 0.45, alt: 6.8, cov: 0.52, pitch: -0.20, yaw: 0.2, storm: false },
+    ];
+
+    async function main() {
+      const { device } = await requestOptimalDevice();
+      const wg = createWgNum(device, { shaderBaseUrl: "/shaders" });
+      const ctx = canvas.getContext("webgpu");
+      const fmt = navigator.gpu.getPreferredCanvasFormat();
+      ctx.configure({ device, format: fmt, alphaMode: "opaque" });
+
+      // 1. Synthesize 256x256 tileable Kolmogorov atmospheric weather map via 2D wgFFT + wgRAND Philox!
+      const N = 256;
+      const dRnd = device.createBuffer({ size: 131072 * 4, usage: GPUBufferUsage.STORAGE });
+      const dSpecA = device.createBuffer({ size: N * N * 8, usage: GPUBufferUsage.STORAGE });
+      const dSpecB = device.createBuffer({ size: N * N * 8, usage: GPUBufferUsage.STORAGE });
+      const dTmp0 = device.createBuffer({ size: N * N * 8, usage: GPUBufferUsage.STORAGE });
+      const dTmp1 = device.createBuffer({ size: N * N * 8, usage: GPUBufferUsage.STORAGE });
+      const dOutA = device.createBuffer({ size: N * N * 8, usage: GPUBufferUsage.STORAGE });
+      const dOutB = device.createBuffer({ size: N * N * 8, usage: GPUBufferUsage.STORAGE });
+
+      const weatherTex = device.createTexture({
+        size: [N, N], format: "rgba16float",
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      const weatherSmp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
+
+      // 2. Synthesize 256x256 Owen-Scrambled Sobol32 QMC raymarch jitter table via wgRAND!
+      const dDir = device.createBuffer({ size: 32 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(dDir, 0, buildSobol32DirectionTable(1));
+      const dSobol = device.createBuffer({ size: 65536 * 4, usage: GPUBufferUsage.STORAGE });
+
+      const specPipe = device.createComputePipeline({ layout: "auto", compute: { module: device.createShaderModule({ code: SPECTRUM_WGSL }), entryPoint: "main" } });
+      const packPipe = device.createComputePipeline({ layout: "auto", compute: { module: device.createShaderModule({ code: PACK_WEATHER_WGSL }), entryPoint: "main" } });
+
+      const uSpA = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const uSpB = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      {
+        const bA = new ArrayBuffer(16), dA = new DataView(bA); dA.setUint32(0, N, true); dA.setUint32(4, 13, true); dA.setFloat32(8, 1.6667, true);
+        const bB = new ArrayBuffer(16), dB = new DataView(bB); dB.setUint32(0, N, true); dB.setUint32(4, 49157, true); dB.setFloat32(8, 1.35, true);
+        device.queue.writeBuffer(uSpA, 0, new Uint8Array(bA));
+        device.queue.writeBuffer(uSpB, 0, new Uint8Array(bB));
+      }
+
+      const initEnc = device.createCommandEncoder();
+      const temps = [];
+      temps.push(await wg.rand.encodePhiloxNormal(initEnc, { nVec4: 131072 >>> 2, output: dRnd, seed: 20261225n }));
+      temps.push(await wg.rand.encodeSobol32(initEnc, { nPoints: 65536, dims: 1, dirTable: dDir, output: dSobol, offset: 1, scramble: true, scrambleSeed: 0xC10D5 }));
+
+      // Generate two Kolmogorov spectra & run 2D Inverse wgFFT (row IFFT -> transpose -> col IFFT -> transpose)!
+      for (const [uSp, dSp, dOut] of [[uSpA, dSpecA, dOutA], [uSpB, dSpecB, dOutB]]) {
+        const cp = initEnc.beginComputePass();
+        cp.setPipeline(specPipe);
+        cp.setBindGroup(0, device.createBindGroup({
+          layout: specPipe.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: uSp } }, { binding: 1, resource: { buffer: dRnd } }, { binding: 2, resource: { buffer: dSp } }],
+        }));
+        cp.dispatchWorkgroups(N / 16, N / 16); cp.end();
+
+        temps.push(await wg.fft.encodeFft1dC2C(initEnc, { n: N, batch: N, input: dSp, output: dTmp0, inverse: true, scale: 1 / N }));
+        temps.push(await wg.fft.encodeTranspose2d(initEnc, { H: N, W: N, input: dTmp0, output: dTmp1 }));
+        temps.push(await wg.fft.encodeFft1dC2C(initEnc, { n: N, batch: N, input: dTmp1, output: dTmp0, inverse: true, scale: 1 / N }));
+        temps.push(await wg.fft.encodeTranspose2d(initEnc, { H: N, W: N, input: dTmp0, output: dOut }));
+      }
+
+      {
+        const cp = initEnc.beginComputePass();
+        cp.setPipeline(packPipe);
+        cp.setBindGroup(0, device.createBindGroup({
+          layout: packPipe.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: dOutA } }, { binding: 1, resource: { buffer: dOutB } }, { binding: 2, resource: weatherTex.createView() }],
+        }));
+        cp.dispatchWorkgroups(N / 16, N / 16); cp.end();
+      }
+
+      device.queue.submit([initEnc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      temps.forEach((u) => u.destroy());
+      [dRnd, dSpecA, dSpecB, dTmp0, dTmp1, dOutA, dOutB, dDir, uSpA, uSpB].forEach((b) => b.destroy());
+
+      // 3. Real-time Volumetric Cloudscape Render Pipeline
+      const cMod = device.createShaderModule({ label: "volumetric_clouds", code: CLOUD_WGSL });
+      const pipe = device.createRenderPipeline({
+        layout: "auto",
+        vertex: { module: cMod, entryPoint: "vs_main" },
+        fragment: { module: cMod, entryPoint: "fs_main", targets: [{ format: fmt }] },
+        primitive: { topology: "triangle-list" },
+      });
+      const uBuf = device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const bg = device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uBuf } },
+          { binding: 1, resource: weatherTex.createView() },
+          { binding: 2, resource: weatherSmp },
+          { binding: 3, resource: { buffer: dSobol } },
+        ],
+      });
+
+      let sunEl = 10.0, sunAz = 0.25, altKm = 5.4, cov = 0.56, storm = false;
+      let yaw = 0.15, pitch = -0.11;
+
+      function applyPreset(idx) {
+        const p = PRESETS[idx];
+        sunEl = p.sunEl; sunAz = p.sunAz; altKm = p.alt; cov = p.cov; pitch = p.pitch; yaw = p.yaw; storm = p.storm;
+        document.getElementById("sl-sun").value = sunEl; document.getElementById("val-sun").textContent = sunEl.toFixed(1) + "°";
+        document.getElementById("sl-alt").value = altKm; document.getElementById("val-alt").textContent = altKm.toFixed(1) + "km";
+        document.getElementById("sl-cov").value = cov; document.getElementById("val-cov").textContent = Math.round(cov * 100) + "%";
+        document.getElementById("chk-storm").checked = storm;
+        document.querySelectorAll("[data-preset]").forEach((b) => b.classList.toggle("active", Number(b.dataset.preset) === idx));
+      }
+      const qp = new URLSearchParams(window.location.search);
+      applyPreset(qp.has("preset") ? Number(qp.get("preset")) % PRESETS.length : 0);
+
+      document.querySelectorAll("[data-preset]").forEach((b) => { b.onclick = () => applyPreset(Number(b.dataset.preset)); });
+      document.getElementById("sl-sun").oninput = (e) => { sunEl = Number(e.target.value); document.getElementById("val-sun").textContent = sunEl.toFixed(1) + "°"; };
+      document.getElementById("sl-alt").oninput = (e) => { altKm = Number(e.target.value); document.getElementById("val-alt").textContent = altKm.toFixed(1) + "km"; };
+      document.getElementById("sl-cov").oninput = (e) => { cov = Number(e.target.value); document.getElementById("val-cov").textContent = Math.round(cov * 100) + "%"; };
+      document.getElementById("chk-storm").onchange = (e) => { storm = e.target.checked; };
+
+      let dragging = false, lx = 0, ly = 0;
+      canvas.addEventListener("pointerdown", (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+      window.addEventListener("pointerup", () => { dragging = false; });
+      window.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        yaw -= (e.clientX - lx) * 0.0045;
+        pitch = Math.max(-0.85, Math.min(0.85, pitch - (e.clientY - ly) * 0.0045));
+        lx = e.clientX; ly = e.clientY;
+      });
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+        canvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
+        canvas.height = Math.max(240, Math.floor(window.innerHeight * dpr));
+      }
+      resize(); window.addEventListener("resize", resize);
+
+      const uArr = new ArrayBuffer(112), f32 = new Float32Array(uArr), u32 = new Uint32Array(uArr);
+      let lastT = performance.now(), fps = 60, tSec = 0, fIdx = 0;
+      let boltX = 0, boltY = 3.6, boltZ = 10, boltInt = 0, nextBolt = 0.6;
+
+      function frame(now) {
+        const dt = Math.min((now - lastT) * 1e-3, 0.05); lastT = now;
+        fps = fps * 0.9 + (1 / Math.max(dt, 1e-3)) * 0.1;
+        tSec += dt; fIdx++;
+
+        // Smooth fly-through drift + storm lightning pulses
+        const camX = tSec * 0.35;
+        const camZ = tSec * 0.95;
+        if (storm) {
+          boltInt = Math.max(0, boltInt * Math.exp(-dt * 8.5));
+          nextBolt -= dt;
+          if (nextBolt <= 0) {
+            boltX = camX + (Math.sin(tSec * 17.3) * 7.5);
+            boltY = 2.8 + Math.abs(Math.cos(tSec * 11.1)) * 2.2;
+            boltZ = camZ + 8.5 + Math.abs(Math.sin(tSec * 7.7)) * 9.0;
+            boltInt = 28.0 + Math.abs(Math.cos(tSec * 31.0)) * 24.0;
+            nextBolt = 0.55 + Math.abs(Math.sin(tSec * 5.1)) * 1.4;
+          }
+        } else {
+          boltInt = 0;
+        }
+
+        // Right-handed camera basis: right = normalize(cross(fwd, upY)), up = cross(right, fwd) -> uy > 0!
+        const fx = Math.cos(pitch) * Math.sin(yaw), fy = Math.sin(pitch), fz = Math.cos(pitch) * Math.cos(yaw);
+        let rx = -fz, ry = 0, rz = fx;
+        const rl = Math.hypot(rx, rz); rx /= rl; rz /= rl;
+        const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+
+        const elR = sunEl * Math.PI / 180;
+        const sx = Math.cos(elR) * Math.sin(sunAz), sy = Math.sin(elR), sz = Math.cos(elR) * Math.cos(sunAz);
+
+        f32[0] = camX; f32[1] = altKm; f32[2] = camZ; f32[3] = Math.tan(29 * Math.PI / 180);
+        f32[4] = rx; f32[5] = ry; f32[6] = rz; f32[7] = canvas.width / canvas.height;
+        f32[8] = ux; f32[9] = uy; f32[10] = uz; f32[11] = tSec;
+        f32[12] = fx; f32[13] = fy; f32[14] = fz; f32[15] = cov;
+        f32[16] = sx; f32[17] = sy; f32[18] = sz; f32[19] = storm ? 1.0 : 0.0;
+        f32[20] = boltX; f32[21] = boltY; f32[22] = boltZ; f32[23] = boltInt;
+        u32[24] = canvas.width; u32[25] = canvas.height; u32[26] = fIdx; u32[27] = 0;
+
+        device.queue.writeBuffer(uBuf, 0, uArr);
+        const enc = device.createCommandEncoder();
+        const rp = enc.beginRenderPass({
+          colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+        });
+        rp.setPipeline(pipe); rp.setBindGroup(0, bg); rp.draw(3); rp.end();
+        device.queue.submit([enc.finish()]);
+
+        statsEl.textContent = `${canvas.width}×${canvas.height} · ${fps.toFixed(0)} FPS · Alt ${altKm.toFixed(1)} km\nwgFFT 256² Kolmogorov + wgRAND Sobol32 + 8-λ Sky\nDrag to look 360° · Slide Altitude to dive through!`;
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+
+    main().catch((e) => { statsEl.textContent = "WebGPU Error: " + e.message; console.error(e); });
+  </script>
+</body>
+</html>

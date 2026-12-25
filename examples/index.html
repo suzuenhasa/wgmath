@@ -8,11 +8,15 @@
     body { margin: 0; padding: 32px 24px; background: #0b0e17; color: #e6edf8; font-family: system-ui, -apple-system, sans-serif; line-height: 1.55; }
     main { max-width: 860px; margin: 0 auto; }
     h1 { margin: 0 0 8px; background: linear-gradient(90deg, #66d9ff, #a78bfa); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-    p.lead { color: #8b9bb8; margin: 0 0 24px; }
+    h3.sec { margin: 26px 0 10px; font-size: 0.92rem; text-transform: uppercase; letter-spacing: 0.08em; color: #7dd3fc; }
+    p.lead { color: #8b9bb8; margin: 0 0 20px; }
     .grid { display: grid; gap: 14px; }
     a.card { display: block; text-decoration: none; color: inherit; background: #131826; border: 1px solid #26314d; border-radius: 12px; padding: 16px 20px; transition: border-color .15s, transform .1s; }
     a.card:hover { border-color: #66d9ff; transform: translateY(-1px); }
+    a.card.cinema { border-color: rgba(124, 58, 237, 0.45); background: linear-gradient(135deg, rgba(19, 24, 38, 0.96), rgba(26, 22, 48, 0.92)); }
+    a.card.cinema:hover { border-color: #a78bfa; }
     .tag { font-family: ui-monospace, monospace; font-size: 12px; color: #34d399; text-transform: uppercase; letter-spacing: .05em; }
+    .tag.cinema { color: #c084fc; }
     h2 { margin: 4px 0 6px; font-size: 1.08rem; color: #e6edf8; }
     .desc { margin: 0; color: #9aaac7; font-size: 0.92rem; }
     footer { margin-top: 28px; color: #8b9bb8; font-size: 0.88rem; }
@@ -22,7 +26,43 @@
 <body>
   <main>
     <h1>wgnum — Runnable Standalone Examples</h1>
-    <p class="lead">Minimal, self-contained HTML+JS examples showing how to transform real scientific workloads onto WebGPU using <code>@suzuenhasa/wgnum</code>. View Source on any example to copy straight into your own app!</p>
+    <p class="lead">Self-contained, zero-dependency HTML+JS examples powered 100% by <code>@suzuenhasa/wgnum</code> across all 10 CUDA-equivalent pillars. View Source on any example to copy straight into your own app!</p>
+
+    <h3 class="sec">Live 3D Physical &amp; Scientific Showcases (100% wgnum GPU)</h3>
+    <div class="grid">
+      <a class="card cinema" href="./05_threejs_webgpu_interop.html">
+        <div class="tag cinema">05 &bull; wgFFT &bull; 8-Wavelength Physical Ocean + Three.js WebGPU</div>
+        <h2>Physical 8-&lambda; Spectral Ocean (Dual-Cascade 2D <code>wgFFT</code> + Beer-Lambert + Sky)</h2>
+        <p class="desc">Zero-copy VRAM interop sharing one <code>GPUDevice</code>: 256&times;256 dual-cascade Tessendorf Phillips <code>wgFFT</code> waves, analytic slope normals, Fresnel, Rayleigh/Mie/Ozone 8-&lambda; sky &amp; Beer-Lambert subsurface scattering.</p>
+      </a>
+      <a class="card cinema" href="./06_spectral_prism_pathtracer.html">
+        <div class="tag cinema">06 &bull; wgRAND &bull; Owen-Sobol32 QMC vs. Philox4x32-10 PRNG</div>
+        <h2>Spectral Path-Traced Diamonds, Glass Prisms &amp; Rainbow Caustics</h2>
+        <p class="desc">Wilkie Hero Wavelength (385&ndash;695 nm) dispersion &amp; Sellmeier crystal optics comparing live <code>wgRAND</code> Owen-scrambled <code>Sobol32</code> QMC vs. bit-exact <code>Philox4x32-10</code> side-by-side at 100+ FPS.</p>
+      </a>
+      <a class="card cinema" href="./07_galaxy_collision_lbvh.html">
+        <div class="tag cinema">07 &bull; wgSPATIAL + wgThrust &bull; Barnes-Hut Karras LBVH</div>
+        <h2>65,536-Star Colliding Spiral Galaxies &amp; Geodesic Black Hole Lensing</h2>
+        <p class="desc">Rebuilds a 65K GPU Morton + Radix Sort + Karras LBVH + Barnes-Hut Center-of-Mass tree every frame for real <em>O</em>(<em>N</em> log <em>N</em>) gravity, HDR ACES bloom &amp; ray-bent Schwarzschild black hole lensing (100&ndash;177 FPS).</p>
+      </a>
+      <a class="card cinema" href="./08_volumetric_cloudscape.html">
+        <div class="tag cinema">08 &bull; wgFFT + wgRAND &bull; 8-&lambda; Physical Atmosphere</div>
+        <h2>Fly-Through 3D Volumetric Cloudscape &amp; Supercell Storm Sky</h2>
+        <p class="desc">2D <code>wgFFT</code> Kolmogorov <em>k</em><sup>&minus;5/3</sup> atmospheric turbulence, <code>wgRAND</code> Owen-Sobol32 raymarch jitter, 8-wavelength Rayleigh/Mie/Ozone scattering, multi-octave Beer-Powder clouds &amp; internal storm lightning.</p>
+      </a>
+      <a class="card cinema" href="./09_starling_murmuration_knn.html">
+        <div class="tag cinema">09 &bull; wgSPATIAL &bull; Exact k=8 Nearest Neighbors (100% Recall)</div>
+        <h2>32,768-Agent Topological Starling Murmuration &amp; Bioluminescent Abyss</h2>
+        <p class="desc">Real Ballerini et al. (<em>PNAS</em>) topological flocking: rebuilds a 32K Karras LBVH and queries exact <code>k=8</code> nearest 3D neighbors via <code>encodeLbvhKnn8</code> every frame (~100&ndash;123 FPS) with Golden Dusk &amp; Deep-Sea Abyss modes.</p>
+      </a>
+      <a class="card cinema" href="./10_sph_liquid_tank.html">
+        <div class="tag cinema">10 &bull; wgSPATIAL &bull; 3-Substep/Frame GPU LBVH Radius Search</div>
+        <h2>24,576-Particle 3D Splashing SPH Reef Water &amp; Volcanic Magma Tank</h2>
+        <p class="desc">Full 3D Smoothed Particle Hydrodynamics (Poly6/Spiky pressure + viscosity + foam/thermal cooling) accelerated 3 substeps/frame by live GPU Karras LBVH, switching live between Beer-Lambert water &amp; cracking basalt/molten magma.</p>
+      </a>
+    </div>
+
+    <h3 class="sec">Core GPU Scientific Transformation Tutorials</h3>
     <div class="grid">
       <a class="card" href="./01_batched_tridiagonal_soa.html">
         <div class="tag">01 &bull; wgSPARSE &bull; AoS &rarr; SoA Batching</div>
@@ -43,11 +83,6 @@
         <div class="tag">04 &bull; wgSPARSE &bull; CUDA 12/13 SELL-32 Format</div>
         <h2>262,144-Unknown 3D PDE Sparse Matrix-Vector Multiply</h2>
         <p class="desc">Converts a 3D 7-point Laplacian from standard CSR to warp-coalesced <code>SELL-32</code> on host once, then runs <code>encodeSpmvSell</code> and checks exact parity.</p>
-      </a>
-      <a class="card" href="./05_threejs_webgpu_interop.html">
-        <div class="tag">05 &bull; Three.js WebGPURenderer &bull; Shared GPUDevice</div>
-        <h2>Three.js <code>WebGPURenderer</code> + <code>wgnum</code> Live 3D Spectral Wave Surface</h2>
-        <p class="desc">Shares one <code>GPUDevice</code> cleanly between <code>wgnum</code> (<code>wgFFT</code> 2D inverse spectral waves) and Three.js <code>WebGPURenderer</code> with interactive 3D orbit camera.</p>
       </a>
     </div>
     <footer>

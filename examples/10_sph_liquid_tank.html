@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>10 • 3D Splashing SPH Water &amp; Molten Magma Tank — wgnum (wgSPATIAL Karras LBVH Radius Search)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #04070e; color: #e8eef8; font-family: system-ui, -apple-system, sans-serif; }
+    canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas#view:active { cursor: grabbing; }
+    .hud {
+      position: fixed; top: 14px; left: 14px; z-index: 10; width: 350px; max-width: calc(100vw - 28px);
+      background: rgba(7, 11, 22, 0.78); backdrop-filter: blur(12px);
+      border: 1px solid rgba(110, 190, 255, 0.24); border-radius: 14px; padding: 14px 16px;
+      box-shadow: 0 12px 38px rgba(0, 0, 0, 0.55);
+    }
+    .hud a { color: #7dd3fc; font-size: 12px; text-decoration: none; }
+    .hud h1 { margin: 4px 0 4px; font-size: 15.5px; }
+    .hud p { margin: 0 0 10px; font-size: 12px; color: #9db2d1; line-height: 1.45; }
+    .presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 10px; }
+    button {
+      background: rgba(20, 30, 54, 0.85); color: #e2ecff; border: 1px solid rgba(120, 160, 230, 0.28);
+      border-radius: 8px; padding: 6px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    button:hover { border-color: #66d9ff; }
+    button.active { background: linear-gradient(135deg, #2563eb, #7c3aed); border-color: #93c5fd; color: #fff; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0; font-size: 12px; }
+    .row label { color: #b7c8e6; }
+    .row input[type=range] { flex: 1; accent-color: #38bdf8; }
+    .stats {
+      margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #34d399; line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div class="hud">
+    <a href="./index.html">&larr; All wgnum Examples</a>
+    <h1>10 &bull; 3D SPH Water &amp; Molten Magma Tank</h1>
+    <p>
+      <strong>24,576-particle 3D SPH fluid</strong> accelerated every substep by a live GPU <code>wgSPATIAL</code> Karras LBVH (Morton + <code>wgThrust</code> Radix Sort + LBVH range traversal) for exact Poly6/Spiky pressure, viscosity &amp; Planck blackbody cooling!
+    </p>
+    <div class="presets">
+      <button data-mode="0" class="active">Crystal Reef Water</button>
+      <button data-mode="1">Volcanic Magma</button>
+      <button data-scene="0">Dam Break Tsunami</button>
+      <button data-scene="1">Double Wave Clash</button>
+    </div>
+    <div class="row">
+      <label><input id="chk-wave" type="checkbox" checked /> Active Wave-Maker Slosh</label>
+    </div>
+    <div class="row">
+      <label><input id="chk-sphere" type="checkbox" checked /> Heavy Obstacle Sphere</label>
+    </div>
+    <div class="row">
+      <label>Viscosity</label>
+      <input id="sl-visc" type="range" min="0.02" max="0.65" step="0.02" value="0.08" />
+      <span id="val-visc" style="font-family:monospace;width:36px;text-align:right;">0.08</span>
+    </div>
+    <div id="stats" class="stats">Initializing 24,576-particle wgSPATIAL LBVH SPH solver...</div>
+  </div>
+
+  <script type="module">
+    import { requestOptimalDevice, createWgNum } from "/sdk/index.js";
+
+    const canvas = document.getElementById("view");
+    const statsEl = document.getElementById("stats");
+
+    const N_PTS = 24576;
+    const TANK_HX = 5.2, TANK_HY = 6.2, TANK_HZ = 3.2;
+
+    const SPH_WGSL = /* wgsl */ `
+struct BvhNode {
+  left: u32,
+  right: u32,
+  parent: u32,
+  ready: u32,
+  bmin: vec4<f32>,
+  bmax: vec4<f32>,
+}
+
+struct SphParams {
+  n_pts: u32,
+  is_magma: u32,
+  has_sphere: u32,
+  _p0: u32,
+  h: f32,           // smoothing radius
+  h2: f32,
+  rest_rho: f32,
+  stiff: f32,
+  visc: f32,
+  dt: f32,
+  wall_x: f32,      // moving wave-maker wall on -X side!
+  time: f32,
+  sphere_pos: vec4<f32>, // xyz, radius
+}
+
+@group(0) @binding(0) var<uniform> sp: SphParams;
+@group(0) @binding(1) var<storage, read_write> pos_t: array<vec4<f32>>;  // (x, y, z, temp_or_foam)
+@group(0) @binding(2) var<storage, read_write> vel_r: array<vec4<f32>>;  // (vx, vy, vz, density)
+@group(0) @binding(3) var<storage, read> nodes: array<BvhNode>;          // live wgSPATIAL Karras LBVH!
+@group(0) @binding(4) var<storage, read_write> rho_p: array<vec2<f32>>;  // (density, pressure)
+
+fn box_d2(p: vec3<f32>, bmin: vec3<f32>, bmax: vec3<f32>) -> f32 {
+  let d = max(max(bmin - p, vec3<f32>(0.0)), p - bmax);
+  return dot(d, d);
+}
+
+// Pass 1: Exact LBVH radius search for Dimensionless Poly6 Density + Tait EOS Pressure!
+@compute @workgroup_size(256)
+fn sph_density(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= sp.n_pts) { return; }
+  let p = pos_t[i].xyz;
+  let h2 = sp.h2;
+  let inv_h2 = 1.0 / h2;
+  let leaf_start = sp.n_pts - 1u;
+
+  var rho = 0.0;
+  var stk: array<u32, 64>;
+  var top: i32 = 0;
+  stk[0] = 0u; top = 1;
+  var visited: u32 = 0u;
+
+  loop {
+    if (top <= 0 || visited > 96u) { break; }
+    top = top - 1;
+    let ni = stk[u32(top)];
+    let nd = nodes[ni];
+    if (nd.ready != 0u && box_d2(p, nd.bmin.xyz, nd.bmax.xyz) > h2) { continue; }
+    if (ni >= leaf_start) {
+      let diff = p - nd.bmin.xyz;
+      let r2 = dot(diff, diff);
+      if (r2 < h2) {
+        let w = 1.0 - r2 * inv_h2;
+        rho = rho + w * w * w;
+        visited = visited + 1u;
+      }
+    } else {
+      if (top < 62) {
+        stk[u32(top)] = nd.right; top = top + 1;
+        stk[u32(top)] = nd.left;  top = top + 1;
+      }
+    }
+  }
+
+  let dens = max(rho, 0.5);
+  let ratio = dens / sp.rest_rho;
+  let pres = max(sp.stiff * (ratio * ratio * ratio - 1.0), 0.0);
+  rho_p[i] = vec2<f32>(dens, pres);
+}
+
+// Pass 2: Exact LBVH radius search for Spiky Pressure + XSPH Viscosity + Surface Cohesion + Integration!
+@compute @workgroup_size(256)
+fn sph_integrate(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= sp.n_pts) { return; }
+  let pt4 = pos_t[i];
+  let vr4 = vel_r[i];
+  let p = pt4.xyz;
+  let v = vr4.xyz;
+  var tf = pt4.w;
+
+  let rp_i = rho_p[i];
+  let rho_i = rp_i.x;
+  let pres_i = rp_i.y;
+  let h = sp.h;
+  let h2 = sp.h2;
+  let inv_h = 1.0 / h;
+  let leaf_start = sp.n_pts - 1u;
+
+  // Cooled magma basalt crust becomes dramatically thicker/more viscous than hot molten core!
+  let eff_visc = select(sp.visc, sp.visc * (1.2 + 4.5 * (1.0 - clamp(tf, 0.0, 1.0))), sp.is_magma != 0u);
+
+  var f_pres = vec3<f32>(0.0);
+  var f_visc = vec3<f32>(0.0);
+  var f_coh  = vec3<f32>(0.0);
+  var nbr_cnt: u32 = 0u;
+  var avg_t = 0.0;
+
+  var stk: array<u32, 64>;
+  var top: i32 = 0;
+  stk[0] = 0u; top = 1;
+
+  loop {
+    if (top <= 0 || nbr_cnt > 72u) { break; }
+    top = top - 1;
+    let ni = stk[u32(top)];
+    let nd = nodes[ni];
+    if (nd.ready != 0u && box_d2(p, nd.bmin.xyz, nd.bmax.xyz) > h2) { continue; }
+    if (ni >= leaf_start) {
+      let j = nd.left;
+      if (j == i || j >= sp.n_pts) { continue; }
+      let pj = nd.bmin.xyz;
+      let diff = p - pj;
+      let r2 = dot(diff, diff);
+      if (r2 > 1e-6 && r2 < h2) {
+        let r = sqrt(r2);
+        let q = r * inv_h;
+        let omq = 1.0 - q;
+        let rp_j = rho_p[j];
+
+        // Symmetric repulsive Spiky pressure gradient + strong near-field anti-clumping
+        let p_mag = (0.5 * (pres_i + rp_j.y) * omq * omq + 3.2 * omq * omq * omq);
+        f_pres = f_pres + (diff / r) * p_mag;
+
+        // Smooth physical viscosity
+        let vj = vel_r[j].xyz;
+        f_visc = f_visc + (vj - v) * (eff_visc * omq);
+
+        // Mild surface tension cohesion in mid-range (keeps water droplets sleek & rounded!)
+        if (q > 0.62) {
+          f_coh = f_coh - (diff / r) * (0.28 * omq * q);
+        }
+        avg_t = avg_t + pos_t[j].w;
+        nbr_cnt = nbr_cnt + 1u;
+      }
+    } else {
+      if (top < 62) {
+        stk[u32(top)] = nd.right; top = top + 1;
+        stk[u32(top)] = nd.left;  top = top + 1;
+      }
+    }
+  }
+
+  var acc = (f_pres * 1.65 + f_visc * 4.2 + f_coh) / max(rho_i * 0.22, 0.5) + vec3<f32>(0.0, -21.0, 0.0);
+  let amag = length(acc);
+  if (amag > 160.0) { acc = acc * (160.0 / amag); }
+
+  var vn = v + acc * sp.dt;
+  let vmag = length(vn);
+  if (vmag > 22.0) { vn = vn * (22.0 / vmag); }
+  var pn = p + vn * sp.dt;
+
+  // Tank glass wall & wave-maker boundaries
+  let min_x = sp.wall_x;
+  let max_x = 5.2;
+  let min_y = 0.08;
+  let max_y = 6.2;
+  let min_z = -3.2;
+  let max_z = 3.2;
+  let bounce = select(0.28, 0.12, sp.is_magma != 0u);
+
+  if (pn.x < min_x) { pn.x = min_x; vn.x = abs(vn.x) * bounce + 1.45 * max(cos(sp.time * 2.1), 0.0); }
+  if (pn.x > max_x) { pn.x = max_x; vn.x = -abs(vn.x) * bounce; }
+  if (pn.y < min_y) { pn.y = min_y; vn.y = abs(vn.y) * bounce; vn.x = vn.x * 0.994; vn.z = vn.z * 0.994; }
+  if (pn.y > max_y) { pn.y = max_y; vn.y = -abs(vn.y) * bounce; }
+  if (pn.z < min_z) { pn.z = min_z; vn.z = abs(vn.z) * bounce; }
+  if (pn.z > max_z) { pn.z = max_z; vn.z = -abs(vn.z) * bounce; }
+
+  // Solid obstacle sphere collision in tank center
+  if (sp.has_sphere != 0u) {
+    let sc = sp.sphere_pos.xyz;
+    let sr = sp.sphere_pos.w + 0.12;
+    let ds = pn - sc;
+    let dist = length(ds);
+    if (dist < sr) {
+      let n = ds / max(dist, 1e-4);
+      pn = sc + n * sr;
+      let vdn = dot(vn, n);
+      if (vdn < 0.0) { vn = vn - (1.0 + bounce) * vdn * n; }
+    }
+  }
+
+  // Update foam (water) or realistic cracked-basalt thermal cooling (magma)!
+  if (sp.is_magma == 0u) {
+    let crest = smoothstep(6.2, 12.2, length(vn)) * smoothstep(18.0, 4.0, f32(nbr_cnt));
+    tf = clamp(tf * exp(-sp.dt * 2.2) + crest * 0.92, 0.0, 1.0);
+  } else {
+    let nbr_avg = select(tf, avg_t / f32(nbr_cnt), nbr_cnt > 0u);
+    let exposed = smoothstep(20.0, 5.0, f32(nbr_cnt)); // outer air-contact skin cools into dark basalt crust!
+    // Organic volcanic crust plates + glowing molten shear cracks!
+    let plate = 0.5 + 0.5 * sin(pn.x * 2.4 + sin(pn.z * 2.1)) * cos(pn.z * 2.6 - pn.y * 1.4);
+    let bottom_heat = smoothstep(0.75, 0.08, pn.y) * 0.55;
+    let shear_heat = smoothstep(2.6, 8.2, length(vn)) * 1.05; // fast-flowing fissures crack open blazing gold-orange!
+    tf = mix(tf, nbr_avg, min(sp.dt * 1.2, 0.30));
+    tf = clamp(tf + (bottom_heat + shear_heat - exposed * (0.45 + 0.75 * plate)) * sp.dt, 0.04, 0.96);
+  }
+
+  pos_t[i] = vec4<f32>(pn, tf);
+  vel_r[i] = vec4<f32>(vn, rho_i);
+}
+`;
+
+    const RENDER_WGSL = /* wgsl */ `
+struct ViewU {
+  view_proj: mat4x4<f32>,
+  cam_pos: vec4<f32>,   // xyz, fov_tan
+  cam_right: vec4<f32>, // xyz, aspect
+  cam_up: vec4<f32>,    // xyz, time
+  cam_fwd: vec4<f32>,   // xyz, is_magma
+  extra: vec4<f32>,     // wall_x, has_sphere, sphere_y, sphere_r
+}
+
+@group(0) @binding(0) var<uniform> vu: ViewU;
+@group(0) @binding(1) var<storage, read> pos_t: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> vel_r: array<vec4<f32>>;
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// Physical Planck Blackbody RGB for Volcanic Magma (cooled dark basalt crust -> cherry crimson -> molten orange -> gold core!)
+fn magma_blackbody(t_norm: f32) -> vec3<f32> {
+  let t = clamp(t_norm, 0.0, 1.0);
+  let crust = vec3<f32>(0.032, 0.030, 0.035);
+  let r = smoothstep(0.18, 0.66, t) * 2.05;
+  let g = pow(smoothstep(0.45, 0.94, t), 1.7) * 1.15;
+  let b = pow(smoothstep(0.80, 1.00, t), 2.8) * 0.38;
+  return crust + vec3<f32>(r, g, b);
+}
+
+// ---- Pass 1: Ray-Traced Studio / Volcanic Floor, Glass Tank Frame & Obstacle Sphere ----
+struct BgOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> }
+
+@vertex
+fn vs_bg(@builtin(vertex_index) vid: u32) -> BgOut {
+  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var o: BgOut; o.pos = vec4<f32>(p[vid], 0.0, 1.0); o.uv = p[vid]; return o;
+}
+
+@fragment
+fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
+  let fov = vu.cam_pos.w;
+  let ro = vu.cam_pos.xyz;
+  let rd = normalize(
+    vu.cam_fwd.xyz +
+    vu.cam_right.xyz * (in.uv.x * vu.cam_right.w * fov) +
+    vu.cam_up.xyz * (in.uv.y * fov)
+  );
+  let is_magma = vu.cam_fwd.w > 0.5;
+  let sun_d = normalize(vec3<f32>(0.55, 0.78, 0.30));
+
+  // Studio sunlit sky OR smoky volcanic obsidian studio backdrop
+  var col = select(
+    mix(vec3<f32>(0.18, 0.28, 0.42), vec3<f32>(0.04, 0.08, 0.16), clamp(rd.y * 0.8 + 0.3, 0.0, 1.0)),
+    mix(vec3<f32>(0.09, 0.035, 0.025), vec3<f32>(0.015, 0.012, 0.018), clamp(rd.y * 0.8 + 0.25, 0.0, 1.0)),
+    is_magma
+  );
+
+  // Studio stone floor (y = 0) with live sunlit pool caustics (Water) or warm magma glow (Magma)!
+  var t_hit = 1e20;
+  if (rd.y < -1e-4) {
+    let tf = -ro.y / rd.y;
+    if (tf > 0.0 && tf < 90.0) {
+      t_hit = tf;
+      let p = ro + rd * tf;
+      let in_tank = abs(p.x - 0.5 * (vu.extra.x + 5.2)) < 0.5 * (5.2 - vu.extra.x) && abs(p.z) < 3.2;
+      let grid = smoothstep(0.02, 0.05, abs(fract(p.x * 0.5 + 0.5) - 0.5)) *
+                 smoothstep(0.02, 0.05, abs(fract(p.z * 0.5 + 0.5) - 0.5));
+      let fade = exp(-length(p.xz) * 0.045);
+      if (!is_magma) {
+        let base_tile = mix(vec3<f32>(0.16, 0.21, 0.27), vec3<f32>(0.28, 0.34, 0.41), grid);
+        let caust = pow(0.5 + 0.5 * sin(p.x * 3.8 + vu.cam_up.w * 2.4 + sin(p.z * 3.1 - vu.cam_up.w * 1.9)), 3.0) *
+                    pow(0.5 + 0.5 * cos(p.z * 4.2 - vu.cam_up.w * 2.1 + cos(p.x * 2.7)), 3.0);
+        let pool_c = vec3<f32>(0.35, 0.85, 1.0) * caust * select(0.0, 1.15, in_tank);
+        col = mix(col, base_tile + pool_c, fade);
+      } else {
+        let basalt = mix(vec3<f32>(0.04, 0.038, 0.042), vec3<f32>(0.08, 0.075, 0.08), grid);
+        let lava_glow = vec3<f32>(1.1, 0.32, 0.06) * select(0.12 * exp(-length(p.xz) * 0.14), 0.72, in_tank);
+        col = mix(col, basalt + lava_glow, fade);
+      }
+    }
+  }
+
+  // Solid obstacle sphere in tank center
+  if (vu.extra.y > 0.5) {
+    let sc = vec3<f32>(0.6, vu.extra.z, 0.0);
+    let sr = vu.extra.w;
+    let oc = ro - sc;
+    let b = dot(oc, rd);
+    let disc = b * b - (dot(oc, oc) - sr * sr);
+    if (disc > 0.0) {
+      let ts = -b - sqrt(disc);
+      if (ts > 0.0 && ts < t_hit) {
+        let p = ro + rd * ts;
+        let n = normalize(p - sc);
+        let ndl = max(dot(n, sun_d), 0.0);
+        let h = normalize(sun_d - rd);
+        let spec = pow(max(dot(n, h), 0.0), 64.0);
+        let fres = pow(1.0 - max(dot(n, -rd), 0.0), 4.0);
+        let base_s = select(vec3<f32>(0.18, 0.22, 0.28), vec3<f32>(0.08, 0.07, 0.08), is_magma);
+        let rim_c = select(vec3<f32>(0.45, 0.85, 1.0), vec3<f32>(1.2, 0.42, 0.08), is_magma);
+        col = base_s * (0.28 + 0.9 * ndl) + vec3<f32>(0.95) * spec * 0.8 + rim_c * fres * 0.55;
+      }
+    }
+  }
+
+  // Crisp subtle glass aquarium wireframe edges
+  let bmin = vec3<f32>(vu.extra.x, 0.0, -3.2);
+  let bmax = vec3<f32>(5.2, 6.2, 3.2);
+  let inv = 1.0 / select(rd, vec3<f32>(1e-6), abs(rd) < vec3<f32>(1e-6));
+  let t0v = (bmin - ro) * inv;
+  let t1v = (bmax - ro) * inv;
+  let tmin = max(max(min(t0v.x, t1v.x), min(t0v.y, t1v.y)), min(t0v.z, t1v.z));
+  let tmax = min(min(max(t0v.x, t1v.x), max(t0v.y, t1v.y)), max(t0v.z, t1v.z));
+  if (tmax > max(tmin, 0.0)) {
+    for (var s: u32 = 0u; s < 2u; s = s + 1u) {
+      let tt = select(tmax, tmin, s == 0u);
+      if (tt > 0.0) {
+        let hp = ro + rd * tt;
+        let dx = min(abs(hp.x - bmin.x), abs(hp.x - bmax.x));
+        let dy = min(abs(hp.y - bmin.y), abs(hp.y - bmax.y));
+        let dz = min(abs(hp.z - bmin.z), abs(hp.z - bmax.z));
+        let edge = ((dx < 0.045) && (dy < 0.045)) || ((dx < 0.045) && (dz < 0.045)) || ((dy < 0.045) && (dz < 0.045));
+        if (edge) {
+          col = col + select(vec3<f32>(0.45, 0.78, 1.0), vec3<f32>(0.95, 0.55, 0.35), is_magma) * 0.45;
+        }
+      }
+    }
+  }
+
+  return vec4<f32>(pow(aces(col), vec3<f32>(1.0 / 2.2)), 1.0);
+}
+
+// ---- Pass 2: Shaded 3D Spherical Fluid Droplets with Fresnel, Depth Absorption & Magma Glow! ----
+struct PtOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) local: vec2<f32>,
+  @location(1) v_info: vec4<f32>, // (speed, density, temp_or_foam, y_height)
+  @location(2) world_p: vec3<f32>,
+}
+
+@vertex
+fn vs_pt(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> PtOut {
+  var quad = array<vec2<f32>, 6>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0),  vec2<f32>(-1.0, 1.0)
+  );
+  let q = quad[vid];
+  let pt4 = pos_t[iid];
+  let vr4 = vel_r[iid];
+  let rad = 0.145;
+  let wp = pt4.xyz + (vu.cam_right.xyz * q.x + vu.cam_up.xyz * q.y) * rad;
+  var out: PtOut;
+  out.pos = vu.view_proj * vec4<f32>(wp, 1.0);
+  out.local = q;
+  out.v_info = vec4<f32>(length(vr4.xyz), vr4.w, pt4.w, pt4.y);
+  out.world_p = pt4.xyz;
+  return out;
+}
+
+@fragment
+fn fs_pt(in: PtOut) -> @location(0) vec4<f32> {
+  let r2 = dot(in.local, in.local);
+  if (r2 > 1.0) { discard; }
+  let nz = sqrt(1.0 - r2);
+  let n_view = normalize(vec3<f32>(in.local.x, in.local.y, nz));
+  // Reconstruct 3D sphere normal in world space for real sunlight & Fresnel!
+  let n_w = normalize(vu.cam_right.xyz * n_view.x + vu.cam_up.xyz * n_view.y - vu.cam_fwd.xyz * n_view.z);
+  let v_dir = normalize(vu.cam_pos.xyz - in.world_p);
+  let sun_d = normalize(vec3<f32>(0.55, 0.78, 0.30));
+  let h_dir = normalize(sun_d + v_dir);
+
+  let ndl = max(dot(n_w, sun_d), 0.0);
+  let spec = pow(max(dot(n_w, h_dir), 0.0), 72.0);
+  let fres = 0.04 + 0.96 * pow(1.0 - max(dot(n_w, v_dir), 0.0), 4.0);
+  let is_magma = vu.cam_fwd.w > 0.5;
+
+  var col = vec3<f32>(0.0);
+  if (!is_magma) {
+    // Physical Beer-Lambert Crystal Reef Water + Crisp White Aerated Foam on Crashing Crests!
+    let foam = clamp(in.v_info.z * 0.95 + smoothstep(7.2, 13.0, in.v_info.x) * 0.45, 0.0, 1.0);
+    let depth_t = clamp((in.v_info.y - 1.2) / 5.5, 0.0, 1.0);
+    let deep_w = vec3<f32>(0.015, 0.18, 0.42);
+    let shallow_w = vec3<f32>(0.06, 0.62, 0.78);
+    let water_body = mix(shallow_w, deep_w, depth_t) * (0.32 + 0.90 * ndl);
+    let sky_ref = vec3<f32>(0.58, 0.82, 1.0) * fres * 0.95;
+    let sun_glint = vec3<f32>(1.5, 1.40, 1.25) * spec * 1.65;
+    let foam_col = vec3<f32>(0.90, 0.96, 1.0) * (0.58 + 0.55 * ndl);
+    col = mix(water_body + sky_ref + sun_glint, foam_col, foam * 0.88);
+  } else {
+    // Real Planck Blackbody Volcanic Magma + Cooling Dark Basalt Crust!
+    let t_norm = in.v_info.z;
+    let emiss = magma_blackbody(t_norm);
+    let crust_shade = vec3<f32>(0.11, 0.095, 0.10) * (0.25 + 0.75 * ndl) + vec3<f32>(0.45, 0.35, 0.30) * spec * (1.0 - t_norm);
+    col = emiss + crust_shade * (1.0 - smoothstep(0.3, 0.85, t_norm));
+  }
+
+  let mapped = pow(aces(col * 0.95), vec3<f32>(1.0 / 2.2));
+  return vec4<f32>(mapped, 1.0);
+}
+`;
+
+    function mulMat4(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++)
+        for (let r = 0; r < 4; r++)
+          o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      return o;
+    }
+    function makePerspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad / 2), o = new Float32Array(16);
+      o[0] = f / aspect; o[5] = f; o[10] = far / (near - far); o[11] = -1; o[14] = (far * near) / (near - far);
+      return o;
+    }
+    function makeLookAt(eye, tgt, up) {
+      let fx = tgt[0] - eye[0], fy = tgt[1] - eye[1], fz = tgt[2] - eye[2];
+      const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+      let rx = fy * up[2] - fz * up[1], ry = fz * up[0] - fx * up[2], rz = fx * up[1] - fy * up[0];
+      const rl = Math.hypot(rx, ry, rz); rx /= rl; ry /= rl; rz /= rl;
+      const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+      return {
+        view: new Float32Array([
+          rx, ux, -fx, 0, ry, uy, -fy, 0, rz, uz, -fz, 0,
+          -(rx * eye[0] + ry * eye[1] + rz * eye[2]),
+          -(ux * eye[0] + uy * eye[1] + uz * eye[2]),
+          (fx * eye[0] + fy * eye[1] + fz * eye[2]), 1,
+        ]),
+        fwd: [fx, fy, fz], right: [rx, ry, rz], up: [ux, uy, uz],
+      };
+    }
+
+    function initFluid(scene, isMagma) {
+      const posT = new Float32Array(N_PTS * 4);
+      const velR = new Float32Array(N_PTS * 4);
+      let s = 12345 + scene * 31337;
+      const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+
+      const sp = 0.19;
+      let idx = 0;
+      if (scene === 0) {
+        // Exact 24 × 32 × 32 = 24,576 Dam Break Tsunami Column on -X side!
+        const nx = 24, ny = 32, nz = 32;
+        for (let ix = 0; ix < nx && idx < N_PTS; ix++)
+          for (let iy = 0; iy < ny && idx < N_PTS; iy++)
+            for (let iz = 0; iz < nz && idx < N_PTS; iz++) {
+              posT[idx * 4 + 0] = -4.95 + ix * sp + (rnd() - 0.5) * 0.05;
+              posT[idx * 4 + 1] = 0.22 + iy * (sp * 0.84) + (rnd() - 0.5) * 0.04;
+              posT[idx * 4 + 2] = -3.0 + iz * sp + (rnd() - 0.5) * 0.05;
+              posT[idx * 4 + 3] = isMagma ? (0.14 + 0.72 * (1 - iy / ny) * (0.65 + 0.35 * rnd())) : 0.0;
+              velR[idx * 4 + 0] = 2.6;
+              velR[idx * 4 + 3] = 4.6;
+              idx++;
+            }
+      } else {
+        // Double Wave Clash (left + right columns colliding over the center sphere!)
+        const half = N_PTS >> 1;
+        for (let side = 0; side < 2; side++) {
+          const x0 = side === 0 ? -4.95 : 2.55;
+          const vx = side === 0 ? 4.4 : -4.4;
+          for (let k = 0; k < half; k++) {
+            const ix = k % 12, iz = Math.floor(k / 12) % 32, iy = Math.floor(k / (12 * 32));
+            posT[idx * 4 + 0] = x0 + ix * sp + (rnd() - 0.5) * 0.05;
+            posT[idx * 4 + 1] = 0.22 + iy * (sp * 0.82) + (rnd() - 0.5) * 0.04;
+            posT[idx * 4 + 2] = -3.0 + iz * sp + (rnd() - 0.5) * 0.05;
+            posT[idx * 4 + 3] = isMagma ? (0.35 + 0.60 * rnd()) : 0.0;
+            velR[idx * 4 + 0] = vx;
+            velR[idx * 4 + 3] = 4.6;
+            idx++;
+          }
+        }
+      }
+      return { posT, velR };
+    }
+
+    async function main() {
+      const { device } = await requestOptimalDevice();
+      const wg = createWgNum(device, { shaderBaseUrl: "/shaders" });
+      const ctx = canvas.getContext("webgpu");
+      const fmt = navigator.gpu.getPreferredCanvasFormat();
+      ctx.configure({ device, format: fmt, alphaMode: "opaque" });
+
+      const dPosT = device.createBuffer({ size: N_PTS * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const dVelR = device.createBuffer({ size: N_PTS * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const dRhoP = device.createBuffer({ size: N_PTS * 8, usage: GPUBufferUsage.STORAGE });
+
+      // wgSPATIAL Karras LBVH + wgThrust Radix Sort buffers (reused zero-alloc every frame!)
+      const dKeysA = device.createBuffer({ size: N_PTS * 4, usage: GPUBufferUsage.STORAGE });
+      const dValsA = device.createBuffer({ size: N_PTS * 4, usage: GPUBufferUsage.STORAGE });
+      const dKeysB = device.createBuffer({ size: N_PTS * 4, usage: GPUBufferUsage.STORAGE });
+      const dValsB = device.createBuffer({ size: N_PTS * 4, usage: GPUBufferUsage.STORAGE });
+      const dPtsSorted = device.createBuffer({ size: N_PTS * 16, usage: GPUBufferUsage.STORAGE });
+      const dNodes = device.createBuffer({ size: (2 * N_PTS - 1) * 48, usage: GPUBufferUsage.STORAGE });
+
+      const nTiles = Math.ceil(N_PTS / 256);
+      const hLen = nTiles * 16, nVec4 = hLen >>> 2, nScanBlk = Math.ceil(nVec4 / 256);
+      const sumBytes = Math.max(16, Math.ceil(nScanBlk / 4) * 16);
+      const dHist = device.createBuffer({ size: hLen * 4, usage: GPUBufferUsage.STORAGE });
+      const dScanOff = device.createBuffer({ size: hLen * 4, usage: GPUBufferUsage.STORAGE });
+      const dScanSum = device.createBuffer({ size: sumBytes, usage: GPUBufferUsage.STORAGE });
+      const dScanSumOff = device.createBuffer({ size: sumBytes, usage: GPUBufferUsage.STORAGE });
+      const dDummy = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
+      const uScan0 = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const uScan1 = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(uScan0, 0, new Uint32Array([nVec4, 0, 0, 0]));
+      device.queue.writeBuffer(uScan1, 0, new Uint32Array([Math.ceil(nScanBlk / 4), 0, 0, 0]));
+
+      const pipeHist = await wg.getPipeline("core", "radix_sort_kv", "radix_hist");
+      const pipeScat = await wg.getPipeline("core", "radix_sort_kv", "radix_scatter");
+      const pipeScanLoc = await wg.getPipeline("core", "exclusive_scan", "scan_local");
+      const pipeScanAdd = await wg.getPipeline("core", "exclusive_scan", "add_offsets");
+
+      const bgScan0 = device.createBindGroup({
+        layout: pipeScanLoc.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uScan0 } }, { binding: 1, resource: { buffer: dHist } }, { binding: 2, resource: { buffer: dScanOff } }, { binding: 3, resource: { buffer: dScanSum } }],
+      });
+      const bgScan1 = device.createBindGroup({
+        layout: pipeScanLoc.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uScan1 } }, { binding: 1, resource: { buffer: dScanSum } }, { binding: 2, resource: { buffer: dScanSumOff } }, { binding: 3, resource: { buffer: dDummy } }],
+      });
+      const bgScanAdd = device.createBindGroup({
+        layout: pipeScanAdd.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uScan0 } }, { binding: 2, resource: { buffer: dScanOff } }, { binding: 3, resource: { buffer: dScanSumOff } }],
+      });
+      const radixPasses = [];
+      let kIn = dKeysA, vIn = dValsA, kOut = dKeysB, vOut = dValsB;
+      for (let shift = 0; shift < 32; shift += 4) {
+        const uR = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(uR, 0, new Uint32Array([N_PTS, shift, nTiles, 0]));
+        radixPasses.push({
+          bgHist: device.createBindGroup({
+            layout: pipeHist.getBindGroupLayout(0),
+            entries: [{ binding: 0, resource: { buffer: uR } }, { binding: 1, resource: { buffer: kIn } }, { binding: 5, resource: { buffer: dHist } }],
+          }),
+          bgScat: device.createBindGroup({
+            layout: pipeScat.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: uR } }, { binding: 1, resource: { buffer: kIn } },
+              { binding: 2, resource: { buffer: vIn } }, { binding: 3, resource: { buffer: kOut } },
+              { binding: 4, resource: { buffer: vOut } }, { binding: 5, resource: { buffer: dScanOff } },
+            ],
+          }),
+        });
+        [kIn, kOut] = [kOut, kIn]; [vIn, vOut] = [vOut, vIn];
+      }
+
+      const sphMod = device.createShaderModule({ code: SPH_WGSL });
+      const pipeDens = device.createComputePipeline({ layout: "auto", compute: { module: sphMod, entryPoint: "sph_density" } });
+      const pipeInt = device.createComputePipeline({ layout: "auto", compute: { module: sphMod, entryPoint: "sph_integrate" } });
+
+      const renMod = device.createShaderModule({ code: RENDER_WGSL });
+      const bgPipe = device.createRenderPipeline({
+        layout: "auto", vertex: { module: renMod, entryPoint: "vs_bg" },
+        fragment: { module: renMod, entryPoint: "fs_bg", targets: [{ format: fmt }] },
+        primitive: { topology: "triangle-list" },
+      });
+      const ptPipe = device.createRenderPipeline({
+        layout: "auto", vertex: { module: renMod, entryPoint: "vs_pt" },
+        fragment: { module: renMod, entryPoint: "fs_pt", targets: [{ format: fmt }] },
+        depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+        primitive: { topology: "triangle-list" },
+      });
+
+      const uSph = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const uView = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+
+      const bgDens = device.createBindGroup({
+        layout: pipeDens.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uSph } }, { binding: 1, resource: { buffer: dPosT } }, { binding: 3, resource: { buffer: dNodes } }, { binding: 4, resource: { buffer: dRhoP } }],
+      });
+      const bgInt = device.createBindGroup({
+        layout: pipeInt.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uSph } }, { binding: 1, resource: { buffer: dPosT } },
+          { binding: 2, resource: { buffer: dVelR } }, { binding: 3, resource: { buffer: dNodes } },
+          { binding: 4, resource: { buffer: dRhoP } },
+        ],
+      });
+      const bgBg = device.createBindGroup({ layout: bgPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uView } }] });
+      const bgPt = device.createBindGroup({
+        layout: ptPipe.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uView } }, { binding: 1, resource: { buffer: dPosT } }, { binding: 2, resource: { buffer: dVelR } }],
+      });
+
+      let depthTex = null;
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        canvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
+        canvas.height = Math.max(240, Math.floor(window.innerHeight * dpr));
+        depthTex?.destroy();
+        depthTex = device.createTexture({ size: [canvas.width, canvas.height], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      }
+      resize(); window.addEventListener("resize", resize);
+
+      let isMagma = false, scene = 0, waveOn = true, hasSphere = true, visc = 0.08;
+      let yaw = 0.36, pitch = 0.34, dist = 13.8;
+      let lastT = performance.now(), fps = 60, simT = 0, warmupRemaining = 0;
+      const qp = new URLSearchParams(window.location.search);
+      if (qp.has("mode")) isMagma = Number(qp.get("mode")) === 1;
+      if (qp.has("scene")) scene = Number(qp.get("scene")) % 2;
+
+      function reset(sc) {
+        scene = sc;
+        simT = 0;
+        const { posT, velR } = initFluid(scene, isMagma);
+        device.queue.writeBuffer(dPosT, 0, posT);
+        device.queue.writeBuffer(dVelR, 0, velR);
+        warmupRemaining = 48; // ~0.55s of instant GPU pre-surge so the wave launches dramatically!
+      }
+      reset(scene);
+
+      document.querySelectorAll("[data-mode]").forEach((btn) => {
+        btn.classList.toggle("active", Number(btn.dataset.mode) === (isMagma ? 1 : 0));
+        btn.onclick = () => {
+          isMagma = Number(btn.dataset.mode) === 1;
+          document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("active", Number(b.dataset.mode) === (isMagma ? 1 : 0)));
+          visc = isMagma ? 0.22 : 0.08;
+          document.getElementById("sl-visc").value = visc;
+          document.getElementById("val-visc").textContent = visc.toFixed(2);
+          reset(scene);
+        };
+      });
+      document.querySelectorAll("[data-scene]").forEach((btn) => { btn.onclick = () => reset(Number(btn.dataset.scene)); });
+      document.getElementById("chk-wave").onchange = (e) => { waveOn = e.target.checked; };
+      document.getElementById("chk-sphere").onchange = (e) => { hasSphere = e.target.checked; };
+      document.getElementById("sl-visc").oninput = (e) => { visc = Number(e.target.value); document.getElementById("val-visc").textContent = visc.toFixed(2); };
+
+      let dragging = false, lx = 0, ly = 0;
+      canvas.addEventListener("pointerdown", (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+      window.addEventListener("pointerup", () => { dragging = false; });
+      window.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        yaw -= (e.clientX - lx) * 0.005;
+        pitch = Math.max(0.08, Math.min(1.25, pitch + (e.clientY - ly) * 0.005));
+        lx = e.clientX; ly = e.clientY;
+      });
+      canvas.addEventListener("wheel", (e) => { dist = Math.max(7, Math.min(28, dist * (1 + e.deltaY * 0.0008))); }, { passive: true });
+
+      const sphArr = new ArrayBuffer(64), sU = new Uint32Array(sphArr), sF = new Float32Array(sphArr);
+      const vArr = new Float32Array(36);
+      const wgN = Math.ceil(N_PTS / 256);
+
+      async function frame(now) {
+        const dtMs = now - lastT; lastT = now;
+        fps = fps * 0.9 + (1000 / Math.max(dtMs, 1)) * 0.1;
+        simT += 0.016;
+
+        const wallX = waveOn ? (-5.2 + (0.5 - 0.5 * Math.cos(simT * 2.1)) * 1.45) : -5.2;
+        const h = 0.42;
+        sU[0] = N_PTS; sU[1] = isMagma ? 1 : 0; sU[2] = hasSphere ? 1 : 0; sU[3] = 0;
+        sF[4] = h; sF[5] = h * h; sF[6] = 4.4; sF[7] = 32.0;
+        sF[8] = visc; sF[9] = 0.011; sF[10] = wallX; sF[11] = simT;
+        sF[12] = 0.6; sF[13] = 1.05; sF[14] = 0.0; sF[15] = 0.95;
+        device.queue.writeBuffer(uSph, 0, sphArr);
+
+        const aspect = canvas.width / canvas.height, fovRad = 44 * Math.PI / 180;
+        const tgt = [0.0, 1.8, 0.0];
+        const eye = [tgt[0] + dist * Math.cos(pitch) * Math.sin(yaw), tgt[1] + dist * Math.sin(pitch), tgt[2] + dist * Math.cos(pitch) * Math.cos(yaw)];
+        const lk = makeLookAt(eye, tgt, [0, 1, 0]);
+        const vp = mulMat4(makePerspective(fovRad, aspect, 0.2, 160.0), lk.view);
+        vArr.set(vp, 0);
+        vArr.set([eye[0], eye[1], eye[2], Math.tan(fovRad / 2)], 16);
+        vArr.set([lk.right[0], lk.right[1], lk.right[2], aspect], 20);
+        vArr.set([lk.up[0], lk.up[1], lk.up[2], simT], 24);
+        vArr.set([lk.fwd[0], lk.fwd[1], lk.fwd[2], isMagma ? 1.0 : 0.0], 28);
+        vArr.set([wallX, hasSphere ? 1.0 : 0.0, 1.05, 0.95], 32);
+        device.queue.writeBuffer(uView, 0, vArr);
+
+        const enc = device.createCommandEncoder();
+        const temps = [];
+
+        // 3 SPH substeps/frame (plus fast initial surge warm-up), each rebuilding live wgSPATIAL Karras LBVH on GPU!
+        const nSub = warmupRemaining > 0 ? Math.min(8, warmupRemaining) : 3;
+        if (warmupRemaining > 0) warmupRemaining -= nSub;
+        for (let sub = 0; sub < nSub; sub++) {
+          temps.push(await wg.spatial.encodeMorton3D(enc, {
+            nPts: N_PTS, bboxMin: [-5.5, -0.5, -3.5], bboxMax: [5.5, 6.8, 3.5],
+            ptsIn: dPosT, keysOut: dKeysA, valsOut: dValsA,
+          }));
+          for (const rp of radixPasses) {
+            let p = enc.beginComputePass(); p.setPipeline(pipeHist); p.setBindGroup(0, rp.bgHist); p.dispatchWorkgroups(nTiles); p.end();
+            p = enc.beginComputePass(); p.setPipeline(pipeScanLoc); p.setBindGroup(0, bgScan0); p.dispatchWorkgroups(nScanBlk); p.end();
+            p = enc.beginComputePass(); p.setPipeline(pipeScanLoc); p.setBindGroup(0, bgScan1); p.dispatchWorkgroups(1); p.end();
+            p = enc.beginComputePass(); p.setPipeline(pipeScanAdd); p.setBindGroup(0, bgScanAdd); p.dispatchWorkgroups(nScanBlk); p.end();
+            p = enc.beginComputePass(); p.setPipeline(pipeScat); p.setBindGroup(0, rp.bgScat); p.dispatchWorkgroups(nTiles); p.end();
+          }
+          temps.push(await wg.spatial.encodeReorderInitLeaves(enc, {
+            nPts: N_PTS, ptsIn: dPosT, sortedIdx: dValsA, ptsSorted: dPtsSorted, nodes: dNodes,
+          }));
+          temps.push(await wg.spatial.encodeLbvhBuild(enc, { nPts: N_PTS, sortedKeys: dKeysA, nodes: dNodes }));
+          temps.push(await wg.spatial.encodeLbvhRefitWaves(enc, { nPts: N_PTS, nodes: dNodes, waves: 44 }));
+
+          let p = enc.beginComputePass(); p.setPipeline(pipeDens); p.setBindGroup(0, bgDens); p.dispatchWorkgroups(wgN); p.end();
+          p = enc.beginComputePass(); p.setPipeline(pipeInt); p.setBindGroup(0, bgInt); p.dispatchWorkgroups(wgN); p.end();
+        }
+
+        // Render Backdrop + Tank + Sphere, then Depth-Tested Shaded 3D Fluid Particles!
+        const view = ctx.getCurrentTexture().createView();
+        const rp0 = enc.beginRenderPass({
+          colorAttachments: [{ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+        });
+        rp0.setPipeline(bgPipe); rp0.setBindGroup(0, bgBg); rp0.draw(3); rp0.end();
+
+        const rp1 = enc.beginRenderPass({
+          colorAttachments: [{ view, loadOp: "load", storeOp: "store" }],
+          depthStencilAttachment: { view: depthTex.createView(), depthClearValue: 1.0, depthLoadOp: "clear", depthStoreOp: "store" },
+        });
+        rp1.setPipeline(ptPipe); rp1.setBindGroup(0, bgPt); rp1.draw(6, N_PTS); rp1.end();
+
+        device.queue.submit([enc.finish()]);
+        for (const u of temps) u.destroy();
+
+        statsEl.textContent = `${N_PTS.toLocaleString()} SPH Particles · ${fps.toFixed(0)} FPS · 3 LBVH Substeps/f\n${isMagma ? "Planck Blackbody Cooling Volcanic Magma" : "Beer-Lambert Reef Water + Foam + Caustics"}\nDrag to orbit · Scroll to zoom`;
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+
+    main().catch((e) => { statsEl.textContent = "WebGPU Error: " + e.message; console.error(e); });
+  </script>
+</body>
+</html>

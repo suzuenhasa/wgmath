@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>07 • 65,536-Star Colliding Galaxies &amp; Black Hole Lensing — wgnum (wgSPATIAL Barnes-Hut LBVH)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #020308; color: #e8eef8; font-family: system-ui, -apple-system, sans-serif; }
+    canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas#view:active { cursor: grabbing; }
+    .hud {
+      position: fixed; top: 14px; left: 14px; z-index: 10; width: 350px; max-width: calc(100vw - 28px);
+      background: rgba(6, 9, 19, 0.78); backdrop-filter: blur(12px);
+      border: 1px solid rgba(110, 190, 255, 0.24); border-radius: 14px; padding: 14px 16px;
+      box-shadow: 0 12px 38px rgba(0, 0, 0, 0.6);
+    }
+    .hud a { color: #7dd3fc; font-size: 12px; text-decoration: none; }
+    .hud h1 { margin: 4px 0 4px; font-size: 15.5px; }
+    .hud p { margin: 0 0 10px; font-size: 12px; color: #9db2d1; line-height: 1.45; }
+    .presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 10px; }
+    button {
+      background: rgba(20, 30, 54, 0.88); color: #e2ecff; border: 1px solid rgba(120, 160, 230, 0.28);
+      border-radius: 8px; padding: 6px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    button:hover { border-color: #66d9ff; }
+    button.active { background: linear-gradient(135deg, #2563eb, #7c3aed); border-color: #93c5fd; color: #fff; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0; font-size: 12px; }
+    .row label { color: #b7c8e6; }
+    .row input[type=range] { flex: 1; accent-color: #38bdf8; }
+    .stats {
+      margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #34d399; line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div class="hud">
+    <a href="./index.html">&larr; All wgnum Examples</a>
+    <h1>07 &bull; 65,536-Star Galaxy Merger &amp; Black Hole</h1>
+    <p>
+      <strong>Every frame rebuilds a 65,536-star GPU Karras LBVH</strong> (<code>wgSPATIAL</code> Morton + <code>wgThrust</code> Radix Sort + Karras Tree) for real <em>O(N log N)</em> Barnes-Hut 3D self-gravity + relativistic black hole lensing &amp; Planck blackbody disk.
+    </p>
+    <div class="presets">
+      <button data-preset="0" class="active">Milky Way &times; Andromeda</button>
+      <button data-preset="1">Gargantua Black Hole</button>
+      <button data-preset="2">Whirlpool Tidal Flyby</button>
+      <button data-preset="3">Cartwheel Ring</button>
+    </div>
+    <div class="row">
+      <label><input id="chk-bh" type="checkbox" checked /> Real <code>wgSPATIAL</code> Barnes-Hut LBVH Gravity</label>
+    </div>
+    <div class="row">
+      <label>Time Scale</label>
+      <input id="sl-dt" type="range" min="0" max="2.5" step="0.05" value="1.0" />
+      <span id="val-dt" style="font-family:monospace;width:36px;text-align:right;">1.00x</span>
+    </div>
+    <div class="row">
+      <label>BH Theta (&theta;)</label>
+      <input id="sl-th" type="range" min="0.45" max="1.15" step="0.05" value="0.72" />
+      <span id="val-th" style="font-family:monospace;width:36px;text-align:right;">0.72</span>
+    </div>
+    <div class="row">
+      <button id="btn-reset" style="width:100%;">Reset Collision</button>
+    </div>
+    <div id="stats" class="stats">Initializing 65,536-star wgSPATIAL Barnes-Hut LBVH...</div>
+  </div>
+
+  <script type="module">
+    import { requestOptimalDevice, createWgNum } from "/sdk/index.js";
+
+    const canvas = document.getElementById("view");
+    const statsEl = document.getElementById("stats");
+
+    // ------------------------------------------------------------------------
+    // Companion Barnes-Hut LBVH Gravity + Relativistic Black Hole & Star Renderer
+    //   Reuses exact BvhNode (48 bytes) built by wg.spatial.encodeLbvhBuild!
+    // ------------------------------------------------------------------------
+    const SIM_WGSL = /* wgsl */ `
+struct BvhNode {
+  left: u32,
+  right: u32,
+  parent: u32,
+  ready: u32,
+  bmin: vec4<f32>,
+  bmax: vec4<f32>,
+}
+
+struct SimParams {
+  n_pts: u32,
+  use_bh: u32,
+  preset: u32,
+  _p0: u32,
+  dt: f32,
+  theta_sq: f32,
+  soft_sq: f32,
+  g_const: f32,
+  bh_pos: vec4<f32>,  // xyz, bh_mass
+}
+
+@group(0) @binding(0) var<uniform> sp: SimParams;
+@group(0) @binding(1) var<storage, read_write> pos_m: array<vec4<f32>>;  // (x, y, z, mass)
+@group(0) @binding(2) var<storage, read_write> vel_c: array<vec4<f32>>;  // (vx, vy, vz, temp_class)
+@group(0) @binding(3) var<storage, read> sorted_idx: array<u32>;
+@group(0) @binding(4) var<storage, read_write> nodes: array<BvhNode>;
+@group(0) @binding(5) var<storage, read_write> com_mass: array<vec4<f32>>; // [2*N-1]: (cx, cy, cz, total_mass)
+
+// Initialize leaf center-of-mass & mass from sorted stars after Karras topology build
+@compute @workgroup_size(256)
+fn bh_init_leaves(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  let n = sp.n_pts;
+  if (i >= n) { return; }
+  let orig = sorted_idx[i];
+  let pm = pos_m[orig];
+  let leaf = (n - 1u) + i;
+  com_mass[leaf] = pm;
+  if (i < n - 1u) {
+    com_mass[i] = vec4<f32>(0.0);
+  }
+}
+
+// Deadlock-free wavefront bottom-up refit: merges BOTH AABB and Barnes-Hut (CoM, total_mass)!
+@compute @workgroup_size(256)
+fn bh_refit_wave(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= sp.n_pts - 1u) { return; }
+  if (nodes[i].ready != 0u) { return; }
+  let lc = nodes[i].left;
+  let rc = nodes[i].right;
+  if (nodes[lc].ready != 0u && nodes[rc].ready != 0u) {
+    nodes[i].bmin = min(nodes[lc].bmin, nodes[rc].bmin);
+    nodes[i].bmax = max(nodes[lc].bmax, nodes[rc].bmax);
+    let cmL = com_mass[lc];
+    let cmR = com_mass[rc];
+    let mTot = cmL.w + cmR.w;
+    let invM = 1.0 / max(mTot, 1e-6);
+    com_mass[i] = vec4<f32>((cmL.xyz * cmL.w + cmR.xyz * cmR.w) * invM, mTot);
+    nodes[i].ready = 1u;
+  }
+}
+
+// O(N log N) Barnes-Hut 3D gravity tree traversal + leapfrog velocity/position integration!
+@compute @workgroup_size(256)
+fn bh_integrate(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= sp.n_pts) { return; }
+  let pm = pos_m[i];
+  let vc = vel_c[i];
+  let p = pm.xyz;
+  let leaf_start = sp.n_pts - 1u;
+
+  var acc = vec3<f32>(0.0);
+
+  // Central Supermassive Black Hole gravitational pull (or galactic dark-matter halo anchor)
+  if (sp.bh_pos.w > 0.0) {
+    let d_bh = sp.bh_pos.xyz - p;
+    let r2 = dot(d_bh, d_bh) + sp.soft_sq * 1.8;
+    let inv_r = inverseSqrt(r2);
+    acc = acc + d_bh * (sp.g_const * sp.bh_pos.w * inv_r * inv_r * inv_r);
+  }
+
+  if (sp.use_bh != 0u) {
+    var stack: array<u32, 64>;
+    var top: i32 = 0;
+    stack[0] = 0u;
+    top = 1;
+
+    loop {
+      if (top <= 0) { break; }
+      top = top - 1;
+      let ni = stack[u32(top)];
+      let nd = nodes[ni];
+      let cm = com_mass[ni];
+      let d = cm.xyz - p;
+      let dist2 = dot(d, d) + sp.soft_sq;
+
+      if (ni >= leaf_start) {
+        if (nd.left != i) {
+          let inv_r = inverseSqrt(dist2);
+          acc = acc + d * (sp.g_const * cm.w * inv_r * inv_r * inv_r);
+        }
+      } else {
+        let ext = nd.bmax.xyz - nd.bmin.xyz;
+        let size2 = dot(ext, ext);
+        if (size2 < sp.theta_sq * dist2) {
+          let inv_r = inverseSqrt(dist2);
+          acc = acc + d * (sp.g_const * cm.w * inv_r * inv_r * inv_r);
+        } else {
+          if (top < 62) {
+            stack[u32(top)] = nd.right; top = top + 1;
+            stack[u32(top)] = nd.left;  top = top + 1;
+          }
+        }
+      }
+    }
+  } else {
+    // Fallback without LBVH self-gravity: simple soft central well only
+    let r2 = dot(p, p) + 4.0;
+    let inv_r = inverseSqrt(r2);
+    acc = acc - p * (sp.g_const * 180.0 * inv_r * inv_r * inv_r);
+  }
+
+  let v_new = vc.xyz + acc * sp.dt;
+  let p_new = p + v_new * sp.dt;
+  vel_c[i] = vec4<f32>(v_new, vc.w);
+  pos_m[i] = vec4<f32>(p_new, pm.w);
+}
+`;
+
+    const RENDER_WGSL = /* wgsl */ `
+struct ViewUniforms {
+  view_proj: mat4x4<f32>,
+  cam_pos: vec4<f32>,   // xyz, fov_tan
+  cam_right: vec4<f32>, // xyz, aspect
+  cam_up: vec4<f32>,    // xyz, time
+  cam_fwd: vec4<f32>,   // xyz, bh_visual_rad
+  bh_center: vec4<f32>, // xyz, disk_strength
+}
+
+@group(0) @binding(0) var<uniform> vu: ViewUniforms;
+@group(0) @binding(1) var<storage, read> pos_m: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> vel_c: array<vec4<f32>>;
+
+// Physical Planck Blackbody RGB (1500 K crimson -> 5800 K white -> 22000 K electric O-star blue!)
+fn blackbody_rgb(temp_k: f32) -> vec3<f32> {
+  let t = clamp(temp_k, 1400.0, 28000.0) * 0.01;
+  var r = 1.0;
+  var g = 1.0;
+  var b = 1.0;
+  if (t <= 66.0) {
+    r = 1.0;
+    g = clamp(0.39008158 * log(max(t, 1.0)) - 0.63184144, 0.0, 1.0);
+    b = select(clamp(0.54320679 * log(max(t - 10.0, 1.0)) - 1.19625409, 0.0, 1.0), 0.0, t <= 19.0);
+  } else {
+    r = clamp(1.29293619 * pow(t - 60.0, -0.13320476), 0.0, 1.0);
+    g = clamp(1.12989086 * pow(t - 60.0, -0.07551485), 0.0, 1.0);
+    b = 1.0;
+  }
+  return vec3<f32>(r, g, b);
+}
+
+fn hash31(p_in: vec3<f32>) -> f32 {
+  var p = fract(p_in * 0.1031);
+  p = p + dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+fn noise3(x: vec3<f32>) -> f32 {
+  let i = floor(x);
+  let f = fract(x);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash31(i + vec3<f32>(0,0,0)), hash31(i + vec3<f32>(1,0,0)), u.x),
+        mix(hash31(i + vec3<f32>(0,1,0)), hash31(i + vec3<f32>(1,1,0)), u.x), u.y),
+    mix(mix(hash31(i + vec3<f32>(0,0,1)), hash31(i + vec3<f32>(1,0,1)), u.x),
+        mix(hash31(i + vec3<f32>(0,1,1)), hash31(i + vec3<f32>(1,1,1)), u.x), u.y),
+    u.z
+  );
+}
+
+fn fbm3(p_in: vec3<f32>) -> f32 {
+  var p = p_in;
+  var a = 0.5; var v = 0.0;
+  for (var k: u32 = 0u; k < 4u; k = k + 1u) {
+    v = v + a * noise3(p);
+    p = p * 2.05 + vec3<f32>(11.3, 5.7, 17.1);
+    a = a * 0.5;
+  }
+  return v;
+}
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// ---------------- Pass 1: Background Cosmos + Relativistic Ray-Bent Black Hole ----------------
+struct BgOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_bg(@builtin(vertex_index) vid: u32) -> BgOut {
+  var pts = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var o: BgOut;
+  o.pos = vec4<f32>(pts[vid], 0.0, 1.0);
+  o.uv = pts[vid];
+  return o;
+}
+
+@fragment
+fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
+  let fov = vu.cam_pos.w;
+  var ro = vu.cam_pos.xyz;
+  var rd = normalize(
+    vu.cam_fwd.xyz +
+    vu.cam_right.xyz * (in.uv.x * vu.cam_right.w * fov) +
+    vu.cam_up.xyz * (in.uv.y * fov)
+  );
+
+  let rs = vu.cam_fwd.w; // Schwarzschild visual radius
+  let disk_str = vu.bh_center.w;
+  var col = vec3<f32>(0.0);
+  var swallowed = false;
+
+  if (rs > 0.05) {
+    // Geodesic gravitational ray-bending around Schwarzschild black hole + volumetric Doppler accretion disk!
+    var p = ro - vu.bh_center.xyz;
+    var v = rd;
+    let r_photon = rs * 1.5;
+    let r_in = rs * 2.35;
+    let r_out = rs * 11.5;
+    let t_anim = vu.cam_up.w;
+    var glow = vec3<f32>(0.0);
+
+    for (var s: u32 = 0u; s < 72u; s = s + 1u) {
+      let r = length(p);
+      if (r < rs * 1.02) { swallowed = true; break; }
+      if (r > 95.0 && dot(p, v) > 0.0) { break; }
+
+      // Adaptive step: tiny near photon sphere, large far out
+      let h = clamp((r - rs * 0.92) * 0.16, 0.06, 2.8);
+      // General-relativistic null geodesic bending acceleration: a = -1.5 * rs * L^2 / r^5 * p
+      let L = cross(p, v);
+      let l2 = dot(L, L);
+      let inv_r = 1.0 / max(r, 0.01);
+      let accel = -1.5 * rs * l2 * pow(inv_r, 5.0) * p;
+
+      let p_prev = p;
+      v = normalize(v + accel * h);
+      p = p + v * h;
+
+      // Thin relativistic accretion disk plane crossing (y = 0)
+      if (disk_str > 0.01 && ((p_prev.y > 0.0 && p.y <= 0.0) || (p_prev.y < 0.0 && p.y >= 0.0))) {
+        let frac = abs(p_prev.y) / max(abs(p_prev.y - p.y), 1e-5);
+        let hit = mix(p_prev, p, frac);
+        let rad = length(hit.xz);
+        if (rad > r_in && rad < r_out) {
+          let ang = atan2(hit.z, hit.x);
+          let omega = 2.8 / pow(rad / rs, 1.35);
+          let spiral = fbm3(vec3<f32>(cos(ang + t_anim * omega) * rad * 0.45, rad * 0.65, sin(ang + t_anim * omega) * rad * 0.45));
+          let ring = smoothstep(r_in, r_in + rs * 0.7, rad) * (1.0 - smoothstep(r_out * 0.48, r_out, rad));
+          let turb = 0.35 + 0.95 * spiral;
+
+          // Keplerian orbital tangent velocity -> real relativistic Doppler beaming!
+          let tang = normalize(vec3<f32>(-hit.z, 0.0, hit.x));
+          let beta_v = clamp(sqrt(0.5 * rs / rad), 0.0, 0.54);
+          let doppler = 1.0 / (1.0 - beta_v * dot(tang, -v));
+          let beam = pow(doppler, 2.3);
+
+          // Novikov-Thorne disk temperature T(r) ~ r^(-3/4), Doppler-shifted!
+          let t_disk = 7400.0 * pow(r_in / rad, 0.78) * clamp(doppler, 0.52, 1.75);
+          let disk_col = blackbody_rgb(t_disk) * ring * turb * beam * disk_str * 0.58;
+          glow = glow + disk_col;
+        }
+      }
+
+      // Crisp glowing photon-sphere Einstein ring right around the event horizon!
+      let ph_dist = abs(r - r_photon) / rs;
+      glow = glow + vec3<f32>(1.0, 0.72, 0.36) * exp(-ph_dist * 16.0) * 0.024 * disk_str;
+    }
+
+    rd = v;
+    col = col + glow;
+  }
+
+  if (!swallowed) {
+    // Deep-field starry cosmos + subtle galactic dust lane (gravitationally lensed by bent rd!)
+    let gal_band = exp(-pow(rd.y * 3.8 + sin(rd.x * 2.5) * 0.35, 2.0));
+    let dust = fbm3(rd * 5.2 + vec3<f32>(1.7, -0.4, 2.3));
+    col = col + vec3<f32>(0.010, 0.014, 0.028) + vec3<f32>(0.028, 0.022, 0.042) * gal_band * dust;
+
+    // Crisp distant background stars (lensed into Einstein rings right around the black hole!)
+    let cell = floor(rd * 190.0);
+    let rnd = hash31(cell);
+    if (rnd > 0.989) {
+      let fc = fract(rd * 190.0) - 0.5;
+      let d2 = dot(fc, fc);
+      let br = exp(-d2 * 52.0) * pow((rnd - 0.989) / 0.011, 2.0) * 1.5;
+      let st_col = blackbody_rgb(3200.0 + fract(rnd * 91.7) * 14000.0);
+      col = col + st_col * br;
+    }
+  }
+
+  return vec4<f32>(col, 1.0);
+}
+
+// ---------------- Pass 2: 65,536-Star Additive HDR Billboard Pass (into rgba16float!) ----------------
+struct StarOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) local: vec2<f32>,
+  @location(1) col: vec3<f32>,
+}
+
+@vertex
+fn vs_star(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> StarOut {
+  var quad = array<vec2<f32>, 6>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0),  vec2<f32>(-1.0, 1.0)
+  );
+  let q = quad[vid];
+  let pm = pos_m[iid];
+  let vc = vel_c[iid];
+  let p = pm.xyz;
+
+  // Hide stars directly behind the opaque black hole shadow cone!
+  let rs = vu.cam_fwd.w;
+  var vis = 1.0;
+  if (rs > 0.05) {
+    let to_bh = vu.bh_center.xyz - vu.cam_pos.xyz;
+    let to_st = p - vu.cam_pos.xyz;
+    let d_bh = length(to_bh);
+    let d_st = length(to_st);
+    if (d_st > d_bh) {
+      let proj = dot(to_st, to_bh / d_bh);
+      let perp = length(to_st - (to_bh / d_bh) * proj);
+      if (perp < rs * 1.68) { vis = 0.0; }
+    }
+  }
+
+  let cls = vc.w;
+  var scol = vec3<f32>(1.0);
+  var sz = 0.075;
+  var lum = 0.055;
+  if (cls < 0.55) {
+    // Rich warm amber-gold galactic bulge & old disk stars (2800K..5400K)
+    let t = 2800.0 + (cls / 0.55) * 2800.0;
+    scol = blackbody_rgb(t) * vec3<f32>(1.08, 0.92, 0.72);
+    sz = 0.068 + 0.045 * pm.w;
+    lum = 0.042;
+  } else if (cls < 0.88) {
+    // Crisp sapphire-cyan OB spiral arm supergiants (11000K..26000K)
+    let t = 11000.0 + ((cls - 0.55) / 0.33) * 15000.0;
+    scol = blackbody_rgb(t) * vec3<f32>(0.78, 0.92, 1.25);
+    sz = 0.072 + 0.065 * fract(cls * 37.3);
+    lum = 0.078;
+  } else {
+    // Delicate crimson-rose H-alpha star-forming nebulae along spiral arms
+    scol = vec3<f32>(1.0, 0.24, 0.48);
+    sz = 0.34;
+    lum = 0.014;
+  }
+
+  let dist_cam = length(p - vu.cam_pos.xyz);
+  let world_p = p + (vu.cam_right.xyz * q.x + vu.cam_up.xyz * q.y) * (sz * clamp(dist_cam * 0.024, 0.4, 1.8) * vis);
+  var out: StarOut;
+  out.pos = vu.view_proj * vec4<f32>(world_p, 1.0);
+  out.local = q;
+  out.col = scol * lum * vis;
+  return out;
+}
+
+@fragment
+fn fs_star(in: StarOut) -> @location(0) vec4<f32> {
+  let r2 = dot(in.local, in.local);
+  if (r2 > 1.0) { discard; }
+  let core = exp(-r2 * 13.5) * 0.95 + exp(-r2 * 3.2) * 0.22;
+  return vec4<f32>(in.col * core, 1.0);
+}
+
+// ---------------- Pass 3: Filmic HDR Tonemap + Soft Starlight Bloom ----------------
+@group(0) @binding(3) var hdr_tex: texture_2d<f32>;
+@group(0) @binding(4) var hdr_smp: sampler;
+
+@fragment
+fn fs_tonemap(in: BgOut) -> @location(0) vec4<f32> {
+  let uv = vec2<f32>(in.uv.x * 0.5 + 0.5, 0.5 - in.uv.y * 0.5);
+  let c0 = textureSampleLevel(hdr_tex, hdr_smp, uv, 0.0).rgb;
+  // Subtle wide-radius optical halo bloom around galactic cores & Gargantua's ring
+  let d1 = vec2<f32>(0.0045, 0.0075);
+  let d2 = vec2<f32>(0.011, 0.018);
+  let bloom = (
+    textureSampleLevel(hdr_tex, hdr_smp, uv + vec2<f32>( d1.x,  d1.y), 0.0).rgb +
+    textureSampleLevel(hdr_tex, hdr_smp, uv + vec2<f32>(-d1.x,  d1.y), 0.0).rgb +
+    textureSampleLevel(hdr_tex, hdr_smp, uv + vec2<f32>( d1.x, -d1.y), 0.0).rgb +
+    textureSampleLevel(hdr_tex, hdr_smp, uv + vec2<f32>(-d1.x, -d1.y), 0.0).rgb +
+    textureSampleLevel(hdr_tex, hdr_smp, uv + vec2<f32>( d2.x,  0.0),  0.0).rgb +
+    textureSampleLevel(hdr_tex, hdr_smp, uv + vec2<f32>(-d2.x,  0.0),  0.0).rgb +
+    textureSampleLevel(hdr_tex, hdr_smp, uv + vec2<f32>( 0.0,   d2.y), 0.0).rgb +
+    textureSampleLevel(hdr_tex, hdr_smp, uv + vec2<f32>( 0.0,  -d2.y), 0.0).rgb
+  ) * 0.032;
+  let mapped = pow(aces((c0 + bloom) * 1.15), vec3<f32>(1.0 / 2.2));
+  return vec4<f32>(mapped, 1.0);
+}
+`;
+
+    const N_STARS = 65536;
+
+    function buildGalaxyBuffers(preset) {
+      const posM = new Float32Array(N_STARS * 4);
+      const velC = new Float32Array(N_STARS * 4);
+      let seed = 42069 + preset * 7919;
+      const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      const gauss = () => Math.sqrt(-2 * Math.log(Math.max(rnd(), 1e-7))) * Math.cos(2 * Math.PI * rnd());
+
+      function fillDisk(start, count, center, bulkVel, radScale, tiltX, tiltZ, spinDir, massScale, arms = 2) {
+        const cx = Math.cos(tiltX), sx = Math.sin(tiltX);
+        const cz = Math.cos(tiltZ), sz = Math.sin(tiltZ);
+        const rot = (x, y, z) => {
+          const y1 = cx * y - sx * z, z1 = sx * y + cx * z;
+          return [cz * x - sz * y1, sz * x + cz * y1, z1];
+        };
+        const gmCore = 55.0 * massScale;
+        for (let k = 0; k < count; k++) {
+          const i = start + k;
+          const isBulge = rnd() < 0.22;
+          let r, th, y, cls, m;
+          if (isBulge) {
+            r = Math.abs(gauss()) * radScale * 0.24 + 0.15;
+            th = rnd() * Math.PI * 2;
+            y = gauss() * radScale * 0.14;
+            cls = rnd() * 0.45; // warm golden core
+            m = 1.2 * massScale;
+          } else {
+            // Exponential disk with crisp logarithmic spiral arms!
+            r = Math.pow(rnd(), 0.72) * radScale + 0.6;
+            const armIdx = Math.floor(rnd() * arms);
+            const armAngle = (armIdx * 2 * Math.PI) / arms + Math.log(r + 0.7) * 2.6 * spinDir;
+            const spread = (0.34 + 0.35 * (r / radScale)) * gauss();
+            th = armAngle + spread;
+            y = gauss() * (0.18 + 0.04 * r);
+            const onArm = Math.abs(spread) < 0.32;
+            cls = onArm ? (rnd() < 0.24 ? 0.89 + rnd() * 0.11 : 0.56 + rnd() * 0.31) : rnd() * 0.65;
+            m = (0.7 + 0.6 * rnd()) * massScale;
+          }
+          const lx = r * Math.cos(th), lz = r * Math.sin(th);
+          // Circular orbital speed v = sqrt(G * M_enc / r)
+          const mEnc = gmCore + 165.0 * massScale * (1 - Math.exp(-r / (radScale * 0.38)));
+          const vCirc = Math.sqrt(mEnc / Math.sqrt(r * r + 1.2)) * spinDir;
+          const lvx = -Math.sin(th) * vCirc + gauss() * 0.22;
+          const lvz = Math.cos(th) * vCirc + gauss() * 0.22;
+          const lvy = gauss() * 0.18;
+
+          const [px, py, pz] = rot(lx, y, lz);
+          const [vx, vy, vz] = rot(lvx, lvy, lvz);
+          posM[i * 4 + 0] = center[0] + px;
+          posM[i * 4 + 1] = center[1] + py;
+          posM[i * 4 + 2] = center[2] + pz;
+          posM[i * 4 + 3] = m;
+          velC[i * 4 + 0] = bulkVel[0] + vx;
+          velC[i * 4 + 1] = bulkVel[1] + vy;
+          velC[i * 4 + 2] = bulkVel[2] + vz;
+          velC[i * 4 + 3] = cls;
+        }
+      }
+
+      let bhMass = 0.0, bhVisualRad = 0.0, diskStrength = 0.0;
+      if (preset === 0) {
+        // Milky Way x Andromeda Grand Merger!
+        fillDisk(0, 36000, [-7.5, -1.2, 1.8], [2.4, 0.35, -0.8], 9.8, 0.42, 0.22, 1.0, 1.0, 2);
+        fillDisk(36000, N_STARS - 36000, [8.2, 1.5, -2.2], [-2.7, -0.4, 0.9], 8.6, -0.68, -0.35, -1.0, 0.9, 2);
+        bhMass = 0.0; bhVisualRad = 0.0; diskStrength = 0.0;
+      } else if (preset === 1) {
+        // Gargantua Supermassive Black Hole + Spiral Disk!
+        fillDisk(0, N_STARS, [0.8, 0.0, 0.0], [0.0, 0.0, 0.0], 14.5, 0.18, 0.05, 1.0, 1.0, 3);
+        // Clear inner zone right around event horizon so Gargantua stands out cleanly!
+        for (let i = 0; i < N_STARS; i++) {
+          const r = Math.hypot(posM[i * 4], posM[i * 4 + 2]);
+          if (r < 4.5) {
+            const sc = (4.5 + rnd() * 9.0) / Math.max(r, 0.1);
+            posM[i * 4] *= sc; posM[i * 4 + 2] *= sc;
+          }
+        }
+        bhMass = 12000.0; bhVisualRad = 1.45; diskStrength = 1.15;
+      } else if (preset === 2) {
+        // Whirlpool M51 Tidal Flyby!
+        fillDisk(0, 48000, [-2.5, 0.0, 0.0], [0.6, 0.0, -0.2], 11.2, 0.12, 0.08, 1.0, 1.15, 2);
+        fillDisk(48000, N_STARS - 48000, [11.0, 2.2, -3.5], [-4.2, -0.6, 1.8], 4.4, -0.45, 0.3, 1.0, 0.45, 2);
+        bhMass = 3000.0; bhVisualRad = 0.65; diskStrength = 0.65;
+      } else {
+        // Cartwheel Bullseye Polar Ring Collision!
+        fillDisk(0, 46000, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 11.5, 0.05, 0.0, 1.0, 1.0, 2);
+        fillDisk(46000, N_STARS - 46000, [0.0, 11.5, 0.0], [0.0, -6.8, 0.0], 4.8, 1.45, 0.0, 1.0, 0.75, 2);
+        bhMass = 2500.0; bhVisualRad = 0.55; diskStrength = 0.5;
+      }
+      return { posM, velC, bhMass, bhVisualRad, diskStrength };
+    }
+
+    function mulMat4(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++)
+        for (let r = 0; r < 4; r++)
+          o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      return o;
+    }
+
+    function makePerspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad / 2);
+      const o = new Float32Array(16);
+      o[0] = f / aspect; o[5] = f;
+      o[10] = far / (near - far); o[11] = -1;
+      o[14] = (far * near) / (near - far);
+      return o;
+    }
+
+    function makeLookAt(eye, tgt, up) {
+      let fx = tgt[0] - eye[0], fy = tgt[1] - eye[1], fz = tgt[2] - eye[2];
+      const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+      let rx = fy * up[2] - fz * up[1], ry = fz * up[0] - fx * up[2], rz = fx * up[1] - fy * up[0];
+      const rl = Math.hypot(rx, ry, rz); rx /= rl; ry /= rl; rz /= rl;
+      const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+      const v = new Float32Array([
+        rx, ux, -fx, 0,
+        ry, uy, -fy, 0,
+        rz, uz, -fz, 0,
+        -(rx * eye[0] + ry * eye[1] + rz * eye[2]),
+        -(ux * eye[0] + uy * eye[1] + uz * eye[2]),
+        (fx * eye[0] + fy * eye[1] + fz * eye[2]),
+        1,
+      ]);
+      return { view: v, fwd: [fx, fy, fz], right: [rx, ry, rz], up: [ux, uy, uz] };
+    }
+
+    async function main() {
+      const { device } = await requestOptimalDevice();
+      const wg = createWgNum(device, { shaderBaseUrl: "/shaders" });
+      const ctx = canvas.getContext("webgpu");
+      const fmt = navigator.gpu.getPreferredCanvasFormat();
+      ctx.configure({ device, format: fmt, alphaMode: "opaque" });
+
+      const dPosM = device.createBuffer({ size: N_STARS * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const dVelC = device.createBuffer({ size: N_STARS * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const dKeysA = device.createBuffer({ size: N_STARS * 4, usage: GPUBufferUsage.STORAGE });
+      const dValsA = device.createBuffer({ size: N_STARS * 4, usage: GPUBufferUsage.STORAGE });
+      const dKeysB = device.createBuffer({ size: N_STARS * 4, usage: GPUBufferUsage.STORAGE });
+      const dValsB = device.createBuffer({ size: N_STARS * 4, usage: GPUBufferUsage.STORAGE });
+      const dPtsSorted = device.createBuffer({ size: N_STARS * 16, usage: GPUBufferUsage.STORAGE });
+      const dNodes = device.createBuffer({ size: (2 * N_STARS - 1) * 48, usage: GPUBufferUsage.STORAGE });
+      const dComMass = device.createBuffer({ size: (2 * N_STARS - 1) * 16, usage: GPUBufferUsage.STORAGE });
+
+      // wgThrust Radix Sort buffers for 65,536 stars (reused zero-alloc every frame!)
+      const nTiles = Math.ceil(N_STARS / 256);
+      const hLen = nTiles * 16;
+      const nVec4 = hLen >>> 2;
+      const nScanBlk = Math.ceil(nVec4 / 256);
+      const sumBytes = Math.max(16, Math.ceil(nScanBlk / 4) * 16);
+      const dHist = device.createBuffer({ size: hLen * 4, usage: GPUBufferUsage.STORAGE });
+      const dScanOff = device.createBuffer({ size: hLen * 4, usage: GPUBufferUsage.STORAGE });
+      const dScanSum = device.createBuffer({ size: sumBytes, usage: GPUBufferUsage.STORAGE });
+      const dScanSumOff = device.createBuffer({ size: sumBytes, usage: GPUBufferUsage.STORAGE });
+      const dDummy = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
+
+      const uScan0 = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const uScan1 = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(uScan0, 0, new Uint32Array([nVec4, 0, 0, 0]));
+      device.queue.writeBuffer(uScan1, 0, new Uint32Array([Math.ceil(nScanBlk / 4), 0, 0, 0]));
+
+      const pipeHist = await wg.getPipeline("core", "radix_sort_kv", "radix_hist");
+      const pipeScat = await wg.getPipeline("core", "radix_sort_kv", "radix_scatter");
+      const pipeScanLoc = await wg.getPipeline("core", "exclusive_scan", "scan_local");
+      const pipeScanAdd = await wg.getPipeline("core", "exclusive_scan", "add_offsets");
+
+      // Pre-build static bind groups for all 8 Radix Sort passes (0 per-frame allocations!)
+      const radixPasses = [];
+      let kIn = dKeysA, vIn = dValsA, kOut = dKeysB, vOut = dValsB;
+      const bgScan0 = device.createBindGroup({
+        layout: pipeScanLoc.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uScan0 } }, { binding: 1, resource: { buffer: dHist } }, { binding: 2, resource: { buffer: dScanOff } }, { binding: 3, resource: { buffer: dScanSum } }],
+      });
+      const bgScan1 = device.createBindGroup({
+        layout: pipeScanLoc.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uScan1 } }, { binding: 1, resource: { buffer: dScanSum } }, { binding: 2, resource: { buffer: dScanSumOff } }, { binding: 3, resource: { buffer: dDummy } }],
+      });
+      const bgScanAdd = device.createBindGroup({
+        layout: pipeScanAdd.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uScan0 } }, { binding: 2, resource: { buffer: dScanOff } }, { binding: 3, resource: { buffer: dScanSumOff } }],
+      });
+      for (let shift = 0; shift < 32; shift += 4) {
+        const uR = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(uR, 0, new Uint32Array([N_STARS, shift, nTiles, 0]));
+        const bgHist = device.createBindGroup({
+          layout: pipeHist.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: uR } }, { binding: 1, resource: { buffer: kIn } }, { binding: 5, resource: { buffer: dHist } }],
+        });
+        const bgScat = device.createBindGroup({
+          layout: pipeScat.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uR } }, { binding: 1, resource: { buffer: kIn } },
+            { binding: 2, resource: { buffer: vIn } }, { binding: 3, resource: { buffer: kOut } },
+            { binding: 4, resource: { buffer: vOut } }, { binding: 5, resource: { buffer: dScanOff } },
+          ],
+        });
+        radixPasses.push({ bgHist, bgScat });
+        [kIn, kOut] = [kOut, kIn]; [vIn, vOut] = [vOut, vIn];
+      }
+
+      // Companion Barnes-Hut & Render pipelines
+      const simMod = device.createShaderModule({ label: "bh_sim", code: SIM_WGSL });
+      const pipeBhInit = device.createComputePipeline({ layout: "auto", compute: { module: simMod, entryPoint: "bh_init_leaves" } });
+      const pipeBhRefit = device.createComputePipeline({ layout: "auto", compute: { module: simMod, entryPoint: "bh_refit_wave" } });
+      const pipeBhInt = device.createComputePipeline({ layout: "auto", compute: { module: simMod, entryPoint: "bh_integrate" } });
+
+      const renMod = device.createShaderModule({ label: "galaxy_render", code: RENDER_WGSL });
+      const bgPipe = device.createRenderPipeline({
+        layout: "auto",
+        vertex: { module: renMod, entryPoint: "vs_bg" },
+        fragment: { module: renMod, entryPoint: "fs_bg", targets: [{ format: "rgba16float" }] },
+        primitive: { topology: "triangle-list" },
+      });
+      const starPipe = device.createRenderPipeline({
+        layout: "auto",
+        vertex: { module: renMod, entryPoint: "vs_star" },
+        fragment: {
+          module: renMod, entryPoint: "fs_star",
+          targets: [{
+            format: "rgba16float",
+            blend: {
+              color: { srcFactor: "one", dstFactor: "one", operation: "add" },
+              alpha: { srcFactor: "one", dstFactor: "one", operation: "add" },
+            },
+          }],
+        },
+        primitive: { topology: "triangle-list" },
+      });
+      const tonePipe = device.createRenderPipeline({
+        layout: "auto",
+        vertex: { module: renMod, entryPoint: "vs_bg" },
+        fragment: { module: renMod, entryPoint: "fs_tonemap", targets: [{ format: fmt }] },
+        primitive: { topology: "triangle-list" },
+      });
+      const hdrSmp = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+      let hdrTex = null, hdrView = null, bgTone = null;
+
+      const uSim = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const uView = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+
+      const bgBhInit = device.createBindGroup({
+        layout: pipeBhInit.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uSim } }, { binding: 1, resource: { buffer: dPosM } }, { binding: 3, resource: { buffer: dValsA } }, { binding: 5, resource: { buffer: dComMass } }],
+      });
+      const bgBhRefit = device.createBindGroup({
+        layout: pipeBhRefit.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uSim } }, { binding: 4, resource: { buffer: dNodes } }, { binding: 5, resource: { buffer: dComMass } }],
+      });
+      const bgBhInt = device.createBindGroup({
+        layout: pipeBhInt.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uSim } }, { binding: 1, resource: { buffer: dPosM } },
+          { binding: 2, resource: { buffer: dVelC } }, { binding: 4, resource: { buffer: dNodes } },
+          { binding: 5, resource: { buffer: dComMass } },
+        ],
+      });
+      const bgBg = device.createBindGroup({ layout: bgPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uView } }] });
+      const bgStar = device.createBindGroup({
+        layout: starPipe.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uView } }, { binding: 1, resource: { buffer: dPosM } }, { binding: 2, resource: { buffer: dVelC } }],
+      });
+
+      let preset = 0, useBh = true, timeScale = 1.0, theta = 0.72;
+      let bhMass = 0, bhVisualRad = 0, diskStrength = 0;
+      let yaw = 0.4, pitch = 0.42, dist = 28.0;
+
+      function loadPreset(p) {
+        preset = p;
+        const g = buildGalaxyBuffers(p);
+        device.queue.writeBuffer(dPosM, 0, g.posM);
+        device.queue.writeBuffer(dVelC, 0, g.velC);
+        bhMass = g.bhMass; bhVisualRad = g.bhVisualRad; diskStrength = g.diskStrength;
+        if (p === 1) { yaw = 0.35; pitch = 0.14; dist = 22.5; }
+        else if (p === 2) { yaw = 0.25; pitch = 0.65; dist = 29.0; }
+        else if (p === 3) { yaw = 0.55; pitch = 0.38; dist = 27.0; }
+        else { yaw = 0.40; pitch = 0.42; dist = 28.5; }
+      }
+
+      const qp = new URLSearchParams(window.location.search);
+      loadPreset(qp.has("preset") ? Number(qp.get("preset")) % 4 : 0);
+
+      document.querySelectorAll("[data-preset]").forEach((btn) => {
+        if (Number(btn.dataset.preset) === preset) btn.classList.add("active"); else btn.classList.remove("active");
+        btn.onclick = () => {
+          document.querySelectorAll("[data-preset]").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          loadPreset(Number(btn.dataset.preset));
+        };
+      });
+      document.getElementById("chk-bh").onchange = (e) => { useBh = e.target.checked; };
+      document.getElementById("sl-dt").oninput = (e) => { timeScale = Number(e.target.value); document.getElementById("val-dt").textContent = timeScale.toFixed(2) + "x"; };
+      document.getElementById("sl-th").oninput = (e) => { theta = Number(e.target.value); document.getElementById("val-th").textContent = theta.toFixed(2); };
+      document.getElementById("btn-reset").onclick = () => loadPreset(preset);
+
+      let dragging = false, lx = 0, ly = 0;
+      canvas.addEventListener("pointerdown", (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+      window.addEventListener("pointerup", () => { dragging = false; });
+      window.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        yaw -= (e.clientX - lx) * 0.005;
+        pitch = Math.max(-1.45, Math.min(1.45, pitch + (e.clientY - ly) * 0.005));
+        lx = e.clientX; ly = e.clientY;
+      });
+      canvas.addEventListener("wheel", (e) => { dist = Math.max(8, Math.min(75, dist * (1 + e.deltaY * 0.0008))); }, { passive: true });
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        canvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
+        canvas.height = Math.max(240, Math.floor(window.innerHeight * dpr));
+        hdrTex?.destroy();
+        hdrTex = device.createTexture({
+          size: [canvas.width, canvas.height], format: "rgba16float",
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+        });
+        hdrView = hdrTex.createView();
+        bgTone = device.createBindGroup({
+          layout: tonePipe.getBindGroupLayout(0),
+          entries: [{ binding: 3, resource: hdrView }, { binding: 4, resource: hdrSmp }],
+        });
+      }
+      resize();
+      window.addEventListener("resize", resize);
+
+      let lastT = performance.now(), fps = 60, simTime = 0;
+      const simBuf = new ArrayBuffer(48), simU = new Uint32Array(simBuf), simF = new Float32Array(simBuf);
+      const viewBuf = new Float32Array(36);
+      const wgN = Math.ceil(N_STARS / 256);
+
+      async function frame(now) {
+        const dtMs = now - lastT; lastT = now;
+        fps = fps * 0.9 + (1000 / Math.max(dtMs, 1)) * 0.1;
+        simTime += 0.016 * timeScale;
+        if (!dragging) yaw += 0.0009;
+
+        const dtSim = 0.014 * timeScale;
+        simU[0] = N_STARS; simU[1] = useBh ? 1 : 0; simU[2] = preset; simU[3] = 0;
+        simF[4] = dtSim; simF[5] = theta * theta; simF[6] = 0.45; simF[7] = 0.0028;
+        simF[8] = 0.0; simF[9] = 0.0; simF[10] = 0.0; simF[11] = bhMass;
+        device.queue.writeBuffer(uSim, 0, simBuf);
+
+        const aspect = canvas.width / canvas.height;
+        const fovRad = 46 * Math.PI / 180;
+        const eye = [dist * Math.cos(pitch) * Math.sin(yaw), dist * Math.sin(pitch), dist * Math.cos(pitch) * Math.cos(yaw)];
+        const lk = makeLookAt(eye, [0, 0, 0], [0, 1, 0]);
+        const vp = mulMat4(makePerspective(fovRad, aspect, 0.2, 300.0), lk.view);
+        viewBuf.set(vp, 0);
+        viewBuf.set([eye[0], eye[1], eye[2], Math.tan(fovRad / 2)], 16);
+        viewBuf.set([lk.right[0], lk.right[1], lk.right[2], aspect], 20);
+        viewBuf.set([lk.up[0], lk.up[1], lk.up[2], simTime], 24);
+        viewBuf.set([lk.fwd[0], lk.fwd[1], lk.fwd[2], bhVisualRad], 28);
+        viewBuf.set([0, 0, 0, diskStrength], 32);
+        device.queue.writeBuffer(uView, 0, viewBuf);
+
+        const enc = device.createCommandEncoder();
+        const temps = [];
+
+        if (timeScale > 0) {
+          if (useBh) {
+            // 1. Real wgSPATIAL Morton 3D + wgThrust 8-pass LSD Radix Sort + Karras LBVH!
+            temps.push(await wg.spatial.encodeMorton3D(enc, {
+              nPts: N_STARS, bboxMin: [-36, -36, -36], bboxMax: [36, 36, 36],
+              ptsIn: dPosM, keysOut: dKeysA, valsOut: dValsA,
+            }));
+            for (const rp of radixPasses) {
+              let p = enc.beginComputePass(); p.setPipeline(pipeHist); p.setBindGroup(0, rp.bgHist); p.dispatchWorkgroups(nTiles); p.end();
+              p = enc.beginComputePass(); p.setPipeline(pipeScanLoc); p.setBindGroup(0, bgScan0); p.dispatchWorkgroups(nScanBlk); p.end();
+              p = enc.beginComputePass(); p.setPipeline(pipeScanLoc); p.setBindGroup(0, bgScan1); p.dispatchWorkgroups(1); p.end();
+              p = enc.beginComputePass(); p.setPipeline(pipeScanAdd); p.setBindGroup(0, bgScanAdd); p.dispatchWorkgroups(nScanBlk); p.end();
+              p = enc.beginComputePass(); p.setPipeline(pipeScat); p.setBindGroup(0, rp.bgScat); p.dispatchWorkgroups(nTiles); p.end();
+            }
+            temps.push(await wg.spatial.encodeReorderInitLeaves(enc, {
+              nPts: N_STARS, ptsIn: dPosM, sortedIdx: dValsA, ptsSorted: dPtsSorted, nodes: dNodes,
+            }));
+            temps.push(await wg.spatial.encodeLbvhBuild(enc, { nPts: N_STARS, sortedKeys: dKeysA, nodes: dNodes }));
+
+            // 2. Barnes-Hut Center-of-Mass + Total-Mass AABB Refit Waves
+            let p = enc.beginComputePass(); p.setPipeline(pipeBhInit); p.setBindGroup(0, bgBhInit); p.dispatchWorkgroups(wgN); p.end();
+            for (let w = 0; w < 32; w++) {
+              p = enc.beginComputePass(); p.setPipeline(pipeBhRefit); p.setBindGroup(0, bgBhRefit); p.dispatchWorkgroups(wgN); p.end();
+            }
+          }
+          // 3. Barnes-Hut O(N log N) Gravity + Leapfrog Integration!
+          const p = enc.beginComputePass(); p.setPipeline(pipeBhInt); p.setBindGroup(0, bgBhInt); p.dispatchWorkgroups(wgN); p.end();
+        }
+
+        // 4. Render Relativistic Black Hole Lensing + 65,536 Additive Spectral Stars into HDR -> ACES Filmic Bloom!
+        const rpass = enc.beginRenderPass({
+          colorAttachments: [{ view: hdrView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+        });
+        rpass.setPipeline(bgPipe); rpass.setBindGroup(0, bgBg); rpass.draw(3);
+        rpass.setPipeline(starPipe); rpass.setBindGroup(0, bgStar); rpass.draw(6, N_STARS);
+        rpass.end();
+
+        const tpass = enc.beginRenderPass({
+          colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+        });
+        tpass.setPipeline(tonePipe); tpass.setBindGroup(0, bgTone); tpass.draw(3);
+        tpass.end();
+
+        device.queue.submit([enc.finish()]);
+        for (const u of temps) u.destroy();
+
+        statsEl.textContent = `${N_STARS.toLocaleString()} Stars · ${fps.toFixed(0)} FPS · Zero CPU Copies\nGravity: ${useBh ? "wgSPATIAL Barnes-Hut LBVH (O(N log N))" : "Keplerian Core Only (OFF)"}\nDrag to orbit · Scroll to zoom`;
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+
+    main().catch((e) => { statsEl.textContent = "WebGPU Error: " + e.message; console.error(e); });
+  </script>
+</body>
+</html>

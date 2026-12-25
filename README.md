@@ -11,7 +11,7 @@ Built by `@suzuenhasa`.
 - **[Thinking in GPU (`docs/THINKING_IN_GPU.md`)](docs/THINKING_IN_GPU.md)** — **For scientists coming from CPU code (Python / SciPy / R / Fortran):** the 6 concrete transformations (AoS→SoA batching, Casorati SVD video stacking, selective `df64`, `SELL-32` & deadlock-free DAG level-sets, Top-$K$ subspace PCA, and VRAM residency) that turn sequential science loops into 50×–3,000× GPU speedups!
 - **[Three.js WebGPU Integration (`docs/THREEJS_INTEGRATION.md`)](docs/THREEJS_INTEGRATION.md)** — Shared `GPUDevice`, zero-copy VRAM interop, `vec3` 16-byte padding traps, and large-world precision rules for 3D scientific viewers.
 - **[Complete API & 67-Shader Reference (`docs/API_REFERENCE.md`)](docs/API_REFERENCE.md)** — Every JS SDK encoder, Rust host helper, and `.wgsl` shader catalog entry across all 10 CUDA-equivalent pillars.
-- **[Standalone Runnable Examples (`examples/`)](examples/index.html)** — 5 minimal copy-pasteable HTML+JS examples including the 100% physical 8-wavelength spectral ocean (`bun run web/server.ts` → `http://localhost:8787/examples/`).
+- **[Standalone Runnable Examples & 3D Physical Showcases (`examples/`)](examples/index.html)** — **10 self-contained HTML+JS examples** (`bun run web/server.ts` → `http://localhost:8787/examples/`), including 4 GPU transformation tutorials (`01`–`04`) plus **6 live 100%-`wgnum` 3D physical showcases**: 8-$\lambda$ Spectral Ocean (`05`), Spectral Path-Traced Diamonds & Prisms (`06`), 65K-Star Colliding Galaxies & Geodesic Black Hole Lensing (`07`), Volumetric Cloudscape & Storm Sky (`08`), 32K Topological Starling Murmuration & Bioluminescent Abyss (`09`), and 24K 3D SPH Water & Molten Magma Tank (`10`).
 - **[M7–M10 Complete CUDA Kit Arena (`web/m7_m10.html`)](web/m7_m10.html)** — Live verification & RTX 2070 head-to-head benchmark suite for `wgRAND`, `wgTENSOR`, `wgDNN`, `wgGRAPH`, and `wgSPATIAL` (`http://localhost:8787/m7_m10.html`).
 
 ---
@@ -174,7 +174,7 @@ let sched = analyze_level_sets(rows, &l_row_ptr, &l_col_idx);
 │   └── demos/                     # svd_video_denoiser, fft_spectral_lab, hair_gtsv2, fluid_sparse, orbital_fit, softbody
 ├── sdk/                           # Zero-dependency Browser/Bun ESM + TypeScript SDK + tests
 ├── rust/                          # Native Rust crate sharing ../shaders + naga 67-shader validator tests
-├── examples/                      # 5 minimal runnable standalone HTML+JS examples (incl. 8-wavelength physical ocean!)
+├── examples/                      # 10 standalone runnable examples (4 GPU science tutorials + 6 live 3D physical showcases!)
 ├── web/                           # Zero-dependency Bun interactive M0–M6 & M7–M10 benchmark & demo arenas
 └── benchmarks/                    # Real RTX 2070 CUDA + cuDNN 9 oracles (45 baselines) + verified WebGPU M0–M10 JSONs
 ```
