@@ -283,7 +283,7 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       A: GPUBuffer; V: GPUBuffer; W: GPUBuffer; sweeps?: number; descending?: boolean;
     }): Promise<GPUBuffer>;
     encodeGesvdj32(encoder: GPUCommandEncoder, args: {
-      A: GPUBuffer; U: GPUBuffer; S: GPUBuffer; V: GPUBuffer; sweeps?: number;
+      A: GPUBuffer; U: GPUBuffer; S: GPUBuffer; V: GPUBuffer; sweeps?: number; nActive?: number;
     }): Promise<GPUBuffer>;
     encodePotrfDiag64(encoder: GPUCommandEncoder, args: {
       nb: number; ldA: number; offA?: number; stepJ?: number; A: GPUBuffer; LDiag: GPUBuffer; info: GPUBuffer;
@@ -307,7 +307,7 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       VPanel: GPUBuffer; TMat: GPUBuffer; A: GPUBuffer; WPanel: GPUBuffer;
     }): Promise<GPUBuffer>;
     encodeTsOrthQr32(encoder: GPUCommandEncoder, args: {
-      M: number; P?: number; Q: GPUBuffer; R: GPUBuffer;
+      M: number; P?: number; Q: GPUBuffer; R: GPUBuffer; completeBasis?: boolean;
     }): Promise<GPUBuffer>;
     encodeTsGemmNN32(encoder: GPUCommandEncoder, args: {
       M: number; K: number; A: GPUBuffer; Q: GPUBuffer; Y: GPUBuffer;
@@ -419,6 +419,7 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
     encodeCooToCsrPtr(encoder: GPUCommandEncoder, args: {
       rows: number; nnz: number; sortedCooRows: GPUBuffer; rowPtrOut: GPUBuffer;
     }): Promise<GPUBuffer>;
+    /** CSR x CSR SpGEMM: fast register path for <= 64 cols/row with automatic unlimited GPU ESC fallback for wider rows. */
     spgemmCsr(args: {
       rowsA: number; rowPtrA: GPUBuffer; colIdxA: GPUBuffer; valsA: GPUBuffer;
       rowPtrB: GPUBuffer; colIdxB: GPUBuffer; valsB: GPUBuffer;

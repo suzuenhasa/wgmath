@@ -49,12 +49,20 @@ fn exact_cossin(ang: f32) -> vec2<f32> {
     }
 }
 
-// Exact modular reduction (k*k) mod (2*N) in u32 avoids f32 precision loss for large k^2!
+// Exact modular reduction (k*k) mod (2*N) in u32 avoids f32 precision loss AND u32 overflow!
+// The SDK caps N <= 2,097,152 (2*N <= 2^22). For km >= 65536, base-512 Horner reduction
+// guarantees every intermediate ((rem << 9) + digit * km) <= 4,290,771,969 < 2^32.
 fn chirp_angle(k: u32, n: u32, sign: f32) -> f32 {
     let two_n = 2u * n;
     let km = k % two_n;
-    // Safe modular square without u32 overflow for n <= 65535 (split high/low 16-bit if needed)
-    let k_sq_mod = (km * km) % two_n;
+    var k_sq_mod: u32;
+    if (km < 65536u) {
+        k_sq_mod = (km * km) % two_n;
+    } else {
+        let hi  = ((km >> 18u) * km) % two_n;
+        let mid = ((hi << 9u) + ((km >> 9u) & 511u) * km) % two_n;
+        k_sq_mod = ((mid << 9u) + (km & 511u) * km) % two_n;
+    }
     return sign * PI * f32(k_sq_mod) / f32(n);
 }
 

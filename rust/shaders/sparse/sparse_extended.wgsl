@@ -6,9 +6,15 @@
 //   1. ilu0_level_step  : Deadlock-free topological level-set ILU(0) for non-symmetric CSR!
 //   2. spsm_lower       : Multi-RHS Sparse Lower-Triangular Solve L * X = B (level-set!)
 //   3. spsm_upper       : Multi-RHS Sparse Upper-Triangular Solve U * X = B (level-set!)
-//   4. spgemm_count     : Phase 1 of Sparse x Sparse CSR SpGEMM (exact nnz per output row!)
-//   5. spgemm_fill      : Phase 2 of Sparse x Sparse CSR SpGEMM (sorted col_idx + exact vals!)
-//   6. coo_to_csr_ptr   : Builds CSR row_ptr[0..rows] from sorted COO row indices!
+//   4. spgemm_count         : Phase 1 fast path (<= 64 unique cols/row) + atomic overflow detection
+//   5. spgemm_fill          : Phase 2 fast path (sorted col_idx + exact vals, <= 64 cols/row)
+//   6. coo_to_csr_ptr       : Builds CSR row_ptr[0..rows] from sorted COO row indices!
+//   7. spgemm_esc_count_prods: Unlimited SpGEMM ESC Pass 1 (expanded product count per row)
+//   8. spgemm_esc_expand    : Unlimited SpGEMM ESC Pass 2 (expand raw (col, row, val) triples)
+//   9. spgemm_esc_prep_col  : Unlimited SpGEMM ESC Pass 3a (init sort keys=raw_col, vals=0..P-1)
+//  10. spgemm_esc_gather_row: Unlimited SpGEMM ESC Pass 3b (gather sort keys=raw_row[perm[i]])
+//  11. spgemm_esc_mark      : Unlimited SpGEMM ESC Pass 4 (mark unique (row, col) segment starts)
+//  12. spgemm_esc_compress  : Unlimited SpGEMM ESC Pass 5 (compensated sum per unique (row, col))
 // ============================================================================
 
 struct SparseExtParams {
@@ -122,9 +128,11 @@ fn spsm_upper(
     out_f[r * nrhs + col] = sum / buf_f1[p_start];
 }
 
-// 4. CSR x CSR SpGEMM Phase 1 (Symbolic Row Count): counts exact unique columns per row of C = A * B!
-//    Supports up to 64 unique nonzeros per output row in register scratch (covers 3D PDE / GNN / FEM stencils!).
-//    Bindings: u0=row_ptr_A, u1=col_idx_A, u2=row_ptr_B, u3=col_idx_B, out_u=row_counts_C
+// 4. CSR x CSR SpGEMM Phase 1 (Fast Path <= 64 unique cols/row + atomic overflow detection)
+//    Bindings: u0=row_ptr_A, u1=col_idx_A, u2=row_ptr_B, u3=col_idx_B, out_u=row_counts_C, binding(9)=overflow_row
+//    Total storage buffers = 6 (strictly <= 8 default WebGPU limit!).
+@group(0) @binding(9) var<storage, read_write> overflow_row: atomic<u32>;
+
 @compute @workgroup_size(256)
 fn spgemm_count(@builtin(global_invocation_id) gid: vec3<u32>) {
     let r = gid.x;
@@ -143,7 +151,13 @@ fn spgemm_count(@builtin(global_invocation_id) gid: vec3<u32>) {
             for (var q = 0u; q < cnt; q = q + 1u) {
                 if (cols[q] == c) { found = true; break; }
             }
-            if (!found && cnt < 64u) {
+            if (!found && cnt == 64u) {
+                // Record 1-based offending row so spgemmCsr switches to the unlimited GPU ESC path!
+                atomicMax(&overflow_row, r + 1u);
+                out_u[r] = 0u;
+                return;
+            }
+            if (!found) {
                 cols[cnt] = c;
                 cnt = cnt + 1u;
             }
@@ -236,4 +250,110 @@ fn coo_to_csr_ptr(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (buf_u0[mid] < r) { lo = mid + 1u; } else { hi = mid; }
     }
     out_u[r] = lo;
+}
+
+// 7. Unlimited SpGEMM ESC Pass 1: count expanded products per row of A (no 64-col cap!)
+//    sp.rows = rowsA
+//    Bindings: u0=row_ptr_A, u1=col_idx_A, u2=row_ptr_B, out_u=prod_counts[rowsA+1]
+@compute @workgroup_size(256)
+fn spgemm_esc_count_prods(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let r = gid.x;
+    if (r >= sp.rows) { return; }
+    var total: u32 = 0u;
+    let a0 = buf_u0[r];
+    let a1 = buf_u0[r + 1u];
+    for (var pa = a0; pa < a1; pa = pa + 1u) {
+        let k = buf_u1[pa];
+        total = total + (buf_u2[k + 1u] - buf_u2[k]);
+    }
+    out_u[r] = total;
+}
+
+// 8. Unlimited SpGEMM ESC Pass 2: expand all raw (col, row, val) products across arbitrary row widths!
+//    sp.rows = rowsA, sp.aux0 = offset of prod_offsets in buf_u0 (rowsA + 1), sp.aux1 = total_prods
+//    Bindings: u0=[row_ptr_A, prod_offsets], u1=col_idx_A, u2=row_ptr_B, u3=col_idx_B,
+//              f0=A_vals, f1=B_vals, out_u=[raw_col (0..P), raw_row (P..2P)], out_f=raw_val[P]
+//    Total storage buffers = 8 (100% WebGPU baseline safe!).
+@compute @workgroup_size(256)
+fn spgemm_esc_expand(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let r = gid.x;
+    if (r >= sp.rows) { return; }
+    var pos = buf_u0[sp.aux0 + r];
+    let a0 = buf_u0[r];
+    let a1 = buf_u0[r + 1u];
+    let total_prods = sp.aux1;
+    for (var pa = a0; pa < a1; pa = pa + 1u) {
+        let k = buf_u1[pa];
+        let av = buf_f0[pa];
+        let b0 = buf_u2[k];
+        let b1 = buf_u2[k + 1u];
+        for (var pb = b0; pb < b1; pb = pb + 1u) {
+            out_u[pos] = buf_u3[pb];
+            out_u[total_prods + pos] = r;
+            out_f[pos] = av * buf_f1[pb];
+            pos = pos + 1u;
+        }
+    }
+}
+
+// 9. Unlimited SpGEMM ESC Pass 3a: fill identity permutation out_u[i] = i for i < total_prods
+//    sp.rows = total_prods; Bindings: out_u=sort_idx
+@compute @workgroup_size(256)
+fn spgemm_esc_prep_col(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= sp.rows) { return; }
+    out_u[i] = i;
+}
+
+// 10. Unlimited SpGEMM ESC Pass 3b: gather sort keys = raw_row[sort_idx[i]] for stable second radix sort!
+//     sp.rows = total_prods; Bindings: u0=[raw_col, raw_row], u1=sort_idx, out_u=sort_key
+@compute @workgroup_size(256)
+fn spgemm_esc_gather_row(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let total_prods = sp.rows;
+    if (i >= total_prods) { return; }
+    out_u[i] = buf_u0[total_prods + buf_u1[i]];
+}
+
+// 11. Unlimited SpGEMM ESC Pass 4: mark unique (row, col) segment starts on lexicographically sorted products!
+//     sp.rows = total_prods; Bindings: u0=[raw_col, raw_row], u1=sort_idx, out_u=flags[total_prods+1]
+@compute @workgroup_size(256)
+fn spgemm_esc_mark(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let total_prods = sp.rows;
+    if (i >= total_prods) { return; }
+    if (i == 0u) {
+        out_u[0] = 1u;
+        return;
+    }
+    let idx_cur = buf_u1[i];
+    let idx_prv = buf_u1[i - 1u];
+    let same_col = buf_u0[idx_cur] == buf_u0[idx_prv];
+    let same_row = buf_u0[total_prods + idx_cur] == buf_u0[total_prods + idx_prv];
+    out_u[i] = select(1u, 0u, same_row && same_col);
+}
+
+// 12. Unlimited SpGEMM ESC Pass 5: sum duplicate (row, col) runs and emit sorted col_idx_C, out_rows, vals_C!
+//     sp.rows = total_prods, sp.cols_or_cnt = nnzC
+//     Bindings: u0=[raw_col, raw_row], u1=sort_idx, u2=flags, u3=out_off, f0=raw_val,
+//               out_u=[col_idx_C (0..nnzC), out_rows (nnzC..2*nnzC)], out_f=vals_C[nnzC]
+//     Total storage buffers = 7 (100% WebGPU baseline safe!).
+@compute @workgroup_size(256)
+fn spgemm_esc_compress(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let total_prods = sp.rows;
+    if (i >= total_prods || buf_u2[i] == 0u) { return; }
+    let pos = buf_u3[i];
+    let nnz_c = sp.cols_or_cnt;
+    let first_idx = buf_u1[i];
+    var sum: f32 = buf_f0[first_idx];
+    var j = i + 1u;
+    loop {
+        if (j >= total_prods || buf_u2[j] != 0u) { break; }
+        sum = sum + buf_f0[buf_u1[j]];
+        j = j + 1u;
+    }
+    out_u[pos] = buf_u0[first_idx];
+    out_u[nnz_c + pos] = buf_u0[total_prods + first_idx];
+    out_f[pos] = sum;
 }

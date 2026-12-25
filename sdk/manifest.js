@@ -52,7 +52,7 @@ export const SHADER_MANIFEST = {
     csrcolor_jp:      { path: "sparse/csrcolor_jp.wgsl",    entryPoints: ["main"] },
     spmv_bsr3x3:      { path: "sparse/spmv_bsr3x3.wgsl",    entryPoints: ["main"] },
     sddmm_csr:        { path: "sparse/sddmm_csr.wgsl",      entryPoints: ["main"] },
-    sparse_extended:  { path: "sparse/sparse_extended.wgsl",entryPoints: ["ilu0_level_step", "spsm_lower", "spsm_upper", "spgemm_count", "spgemm_fill", "coo_to_csr_ptr"] },
+    sparse_extended:  { path: "sparse/sparse_extended.wgsl",entryPoints: ["ilu0_level_step", "spsm_lower", "spsm_upper", "spgemm_count", "spgemm_fill", "coo_to_csr_ptr", "spgemm_esc_count_prods", "spgemm_esc_expand", "spgemm_esc_prep_col", "spgemm_esc_gather_row", "spgemm_esc_mark", "spgemm_esc_compress"] },
   },
   fft: {
     fft_1d_c2c:       { path: "fft/fft_1d_c2c.wgsl",        entryPoints: ["fft_1d_smem", "fft_1d_1024_r4", "fft_1d_64_multi"] },

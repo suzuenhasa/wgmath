@@ -1668,9 +1668,9 @@ export function createWgNum(device, options = {}) {
         return u;
       },
 
-      async encodeGesvdj32(encoder, { A, U, S, V, sweeps = 10 }) {
+      async encodeGesvdj32(encoder, { A, U, S, V, sweeps = 10, nActive = 0 }) {
         const pipe = await getPipeline("solver", "gesvdj_32");
-        const u = makeUniform(new Uint32Array([sweeps, 0, 0, 0]));
+        const u = makeUniform(new Uint32Array([sweeps, nActive, 0, 0]));
         const bg = device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
           entries: [
@@ -1817,10 +1817,10 @@ export function createWgNum(device, options = {}) {
         return u;
       },
 
-      async encodeTsOrthQr32(encoder, { M, P = 32, Q, R }) {
+      async encodeTsOrthQr32(encoder, { M, P = 32, Q, R, completeBasis = false }) {
         if (!Number.isInteger(P) || P < 1 || P > 32) throw new RangeError(`encodeTsOrthQr32: P must be in 1..32`);
         const pipe = await getPipeline("solver", "ts_orth_qr_32");
-        const u = makeUniform(new Uint32Array([M, P, 0, 0]));
+        const u = makeUniform(new Uint32Array([M, P, completeBasis ? 1 : 0, 0]));
         const bg = device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
           entries: [
@@ -2221,8 +2221,8 @@ export function createWgNum(device, options = {}) {
             encoder.copyBufferToBuffer(A, r * N * 4, Q32, r * 32 * 4, N * 4);
           }
         }
-        cleanup.push(await this.encodeTsOrthQr32(encoder, { M, P: N, Q: Q32, R: R32 }));
-        cleanup.push(await this.encodeGesvdj32(encoder, { A: R32, U: Ur32, S: S32, V: V32, sweeps }));
+        cleanup.push(await this.encodeTsOrthQr32(encoder, { M, P: N, Q: Q32, R: R32, completeBasis: true }));
+        cleanup.push(await this.encodeGesvdj32(encoder, { A: R32, U: Ur32, S: S32, V: V32, sweeps, nActive: N }));
         cleanup.push(await this.encodeTsLift32(encoder, { M, Q: Q32, W: Ur32, out: U32 }));
 
         encoder.copyBufferToBuffer(S32, 0, S, 0, N * 4);
@@ -2765,66 +2765,234 @@ export function createWgNum(device, options = {}) {
         return u;
       },
 
-      /** Turnkey 2-phase CSR x CSR Sparse Matrix-Matrix Multiply (SpGEMM): returns `{ rowPtrC, colIdxC, valsC, nnzC }`. */
+      /**
+       * Turnkey CSR x CSR Sparse Matrix-Matrix Multiply (SpGEMM): returns `{ rowPtrC, colIdxC, valsC, nnzC }`.
+       * Fast 2-pass register path for <= 64 distinct output columns per row; automatically falls back to
+       * 100% GPU Expand-Sort-Compress (ESC) for arbitrary-width output rows (no 64-column truncation!).
+       */
       async spgemmCsr({ rowsA, rowPtrA, colIdxA, valsA, rowPtrB, colIdxB, valsB }) {
         const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+        const rowPtrC = device.createBuffer({ size: Math.max(16, (rowsA + 1) * 4), usage: S });
+        if (rowsA === 0) {
+          const colIdxC = device.createBuffer({ size: 16, usage: S });
+          const valsC = device.createBuffer({ size: 16, usage: S });
+          return { rowPtrC, colIdxC, valsC, nnzC: 0 };
+        }
         const pCnt = await getPipeline("sparse", "sparse_extended", "spgemm_count");
         const pFill = await getPipeline("sparse", "sparse_extended", "spgemm_fill");
         const countsBuf = device.createBuffer({ size: Math.max(16, (rowsA + 1) * 4), usage: S });
-        const rowPtrC = device.createBuffer({ size: Math.max(16, (rowsA + 1) * 4), usage: S });
+        const overflow = device.createBuffer({ size: 16, usage: S });
         const rdLast = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         const uCnt = makeUniform(new Uint32Array([rowsA, 0, 0, 0]));
-        let hScan = null, packedPtr = null, uFill = null;
+        const temps = [countsBuf, overflow, rdLast, uCnt];
         try {
           const enc1 = device.createCommandEncoder({ label: "wgnum:spgemm_symbolic" });
-          if (typeof enc1.clearBuffer === "function") enc1.clearBuffer(countsBuf, 0, (rowsA + 1) * 4);
+          if (typeof enc1.clearBuffer === "function") {
+            enc1.clearBuffer(countsBuf, 0, (rowsA + 1) * 4);
+            enc1.clearBuffer(overflow, 0, 16);
+          }
           const bgCnt = device.createBindGroup({
             layout: pCnt.getBindGroupLayout(0),
             entries: [
               { binding: 0, resource: { buffer: uCnt } }, { binding: 1, resource: { buffer: rowPtrA } },
               { binding: 2, resource: { buffer: colIdxA } }, { binding: 3, resource: { buffer: rowPtrB } },
               { binding: 4, resource: { buffer: colIdxB } }, { binding: 7, resource: { buffer: countsBuf } },
+              { binding: 9, resource: { buffer: overflow } },
             ],
           });
           const pass1 = enc1.beginComputePass();
           pass1.setPipeline(pCnt); pass1.setBindGroup(0, bgCnt); pass1.dispatchWorkgroups(Math.ceil(rowsA / 256)); pass1.end();
-          hScan = await wg.core.encodeExclusiveScan(enc1, { n: rowsA + 1, input: countsBuf, output: rowPtrC });
+          temps.push(await wg.core.encodeExclusiveScan(enc1, { n: rowsA + 1, input: countsBuf, output: rowPtrC }));
           enc1.copyBufferToBuffer(rowPtrC, rowsA * 4, rdLast, 0, 4);
+          enc1.copyBufferToBuffer(overflow, 0, rdLast, 4, 4);
           device.queue.submit([enc1.finish()]);
+
+          await rdLast.mapAsync(GPUMapMode.READ);
+          const [nnzFast, overflowRow] = new Uint32Array(rdLast.getMappedRange().slice(0));
+          rdLast.unmap();
+
+          if (overflowRow === 0) {
+            // Fast path: every row has <= 64 distinct output columns
+            const colIdxC = device.createBuffer({ size: Math.max(16, nnzFast * 4), usage: S });
+            const valsC = device.createBuffer({ size: Math.max(16, nnzFast * 4), usage: S });
+            if (nnzFast === 0) return { rowPtrC, colIdxC, valsC, nnzC: 0 };
+
+            const ptrStride = rowsA + 1;
+            const packedPtr = device.createBuffer({ size: Math.max(16, 2 * ptrStride * 4), usage: S });
+            const uFill = makeUniform(new Uint32Array([rowsA, 0, ptrStride, 0]));
+            temps.push(packedPtr, uFill);
+
+            const enc2 = device.createCommandEncoder({ label: "wgnum:spgemm_numeric" });
+            enc2.copyBufferToBuffer(rowPtrA, 0, packedPtr, 0, ptrStride * 4);
+            enc2.copyBufferToBuffer(rowPtrC, 0, packedPtr, ptrStride * 4, ptrStride * 4);
+            const bgFill = device.createBindGroup({
+              layout: pFill.getBindGroupLayout(0),
+              entries: [
+                { binding: 0, resource: { buffer: uFill } }, { binding: 1, resource: { buffer: packedPtr } },
+                { binding: 2, resource: { buffer: colIdxA } }, { binding: 3, resource: { buffer: rowPtrB } },
+                { binding: 4, resource: { buffer: colIdxB } }, { binding: 5, resource: { buffer: valsA } },
+                { binding: 6, resource: { buffer: valsB } }, { binding: 7, resource: { buffer: colIdxC } },
+                { binding: 8, resource: { buffer: valsC } },
+              ],
+            });
+            const pass2 = enc2.beginComputePass();
+            pass2.setPipeline(pFill); pass2.setBindGroup(0, bgFill); pass2.dispatchWorkgroups(Math.ceil(rowsA / 256)); pass2.end();
+            device.queue.submit([enc2.finish()]);
+            await device.queue.onSubmittedWorkDone();
+            return { rowPtrC, colIdxC, valsC, nnzC: nnzFast };
+          }
+
+          // Unlimited GPU Expand-Sort-Compress (ESC) path for rows with > 64 distinct output columns!
+          const [pEscCnt, pEscExp, pEscPrep, pEscGather, pEscMark, pEscComp] = await Promise.all([
+            getPipeline("sparse", "sparse_extended", "spgemm_esc_count_prods"),
+            getPipeline("sparse", "sparse_extended", "spgemm_esc_expand"),
+            getPipeline("sparse", "sparse_extended", "spgemm_esc_prep_col"),
+            getPipeline("sparse", "sparse_extended", "spgemm_esc_gather_row"),
+            getPipeline("sparse", "sparse_extended", "spgemm_esc_mark"),
+            getPipeline("sparse", "sparse_extended", "spgemm_esc_compress"),
+          ]);
+
+          const prodCounts = device.createBuffer({ size: Math.max(16, (rowsA + 1) * 4), usage: S });
+          const prodOff = device.createBuffer({ size: Math.max(16, (rowsA + 1) * 4), usage: S });
+          temps.push(prodCounts, prodOff);
+
+          // ESC Stage 1: count expanded products per row & exclusive scan -> totalProds
+          const encE1 = device.createCommandEncoder({ label: "wgnum:spgemm_esc_count" });
+          if (typeof encE1.clearBuffer === "function") encE1.clearBuffer(prodCounts, 0, (rowsA + 1) * 4);
+          const bgE1 = device.createBindGroup({
+            layout: pEscCnt.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: uCnt } }, { binding: 1, resource: { buffer: rowPtrA } },
+              { binding: 2, resource: { buffer: colIdxA } }, { binding: 3, resource: { buffer: rowPtrB } },
+              { binding: 7, resource: { buffer: prodCounts } },
+            ],
+          });
+          let pass = encE1.beginComputePass();
+          pass.setPipeline(pEscCnt); pass.setBindGroup(0, bgE1); pass.dispatchWorkgroups(Math.ceil(rowsA / 256)); pass.end();
+          temps.push(await wg.core.encodeExclusiveScan(encE1, { n: rowsA + 1, input: prodCounts, output: prodOff }));
+          encE1.copyBufferToBuffer(prodOff, rowsA * 4, rdLast, 0, 4);
+          device.queue.submit([encE1.finish()]);
+
+          await rdLast.mapAsync(GPUMapMode.READ);
+          const totalProds = new Uint32Array(rdLast.getMappedRange().slice(0))[0];
+          rdLast.unmap();
+
+          if (totalProds === 0) {
+            const colIdxC = device.createBuffer({ size: 16, usage: S });
+            const valsC = device.createBuffer({ size: 16, usage: S });
+            const encZ = device.createCommandEncoder({ label: "wgnum:spgemm_esc_zero" });
+            if (typeof encZ.clearBuffer === "function") encZ.clearBuffer(rowPtrC, 0, (rowsA + 1) * 4);
+            device.queue.submit([encZ.finish()]);
+            await device.queue.onSubmittedWorkDone();
+            return { rowPtrC, colIdxC, valsC, nnzC: 0 };
+          }
+
+          // ESC Stage 2: expand raw (col, row, val), stable 2-key radix sort by (row, col), mark unique runs
+          const ptrStride = rowsA + 1;
+          const packedPtr = device.createBuffer({ size: Math.max(16, 2 * ptrStride * 4), usage: S });
+          const rawColRow = device.createBuffer({ size: Math.max(16, 2 * totalProds * 4), usage: S });
+          const rawVal = device.createBuffer({ size: Math.max(16, totalProds * 4), usage: S });
+          const sortKey = device.createBuffer({ size: Math.max(16, totalProds * 4), usage: S });
+          const sortIdx = device.createBuffer({ size: Math.max(16, totalProds * 4), usage: S });
+          const sortKeyTmp = device.createBuffer({ size: Math.max(16, totalProds * 4), usage: S });
+          const sortIdxTmp = device.createBuffer({ size: Math.max(16, totalProds * 4), usage: S });
+          const flags = device.createBuffer({ size: Math.max(16, (totalProds + 1) * 4), usage: S });
+          const outOff = device.createBuffer({ size: Math.max(16, (totalProds + 1) * 4), usage: S });
+          const uExp = makeUniform(new Uint32Array([rowsA, 0, ptrStride, totalProds]));
+          const uProds = makeUniform(new Uint32Array([totalProds, 0, 0, 0]));
+          temps.push(packedPtr, rawColRow, rawVal, sortKey, sortIdx, sortKeyTmp, sortIdxTmp, flags, outOff, uExp, uProds);
+
+          const wgsP = Math.ceil(totalProds / 256);
+          const encE2 = device.createCommandEncoder({ label: "wgnum:spgemm_esc_sort" });
+          encE2.copyBufferToBuffer(rowPtrA, 0, packedPtr, 0, ptrStride * 4);
+          encE2.copyBufferToBuffer(prodOff, 0, packedPtr, ptrStride * 4, ptrStride * 4);
+
+          const bgExp = device.createBindGroup({
+            layout: pEscExp.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: uExp } }, { binding: 1, resource: { buffer: packedPtr } },
+              { binding: 2, resource: { buffer: colIdxA } }, { binding: 3, resource: { buffer: rowPtrB } },
+              { binding: 4, resource: { buffer: colIdxB } }, { binding: 5, resource: { buffer: valsA } },
+              { binding: 6, resource: { buffer: valsB } }, { binding: 7, resource: { buffer: rawColRow } },
+              { binding: 8, resource: { buffer: rawVal } },
+            ],
+          });
+          pass = encE2.beginComputePass();
+          pass.setPipeline(pEscExp); pass.setBindGroup(0, bgExp); pass.dispatchWorkgroups(Math.ceil(rowsA / 256)); pass.end();
+
+          // Sort Pass 1 (stable): key = raw_col, val = 0..totalProds-1
+          encE2.copyBufferToBuffer(rawColRow, 0, sortKey, 0, totalProds * 4);
+          const bgPrep = device.createBindGroup({
+            layout: pEscPrep.getBindGroupLayout(0),
+            entries: [{ binding: 0, resource: { buffer: uProds } }, { binding: 7, resource: { buffer: sortIdx } }],
+          });
+          pass = encE2.beginComputePass();
+          pass.setPipeline(pEscPrep); pass.setBindGroup(0, bgPrep); pass.dispatchWorkgroups(wgsP); pass.end();
+          temps.push(await wg.core.encodeRadixSortKV(encE2, {
+            n: totalProds, keysIn: sortKey, valsIn: sortIdx, keysTmp: sortKeyTmp, valsTmp: sortIdxTmp, bits: 32,
+          }));
+
+          // Sort Pass 2 (stable): key = raw_row[sortIdx[i]], val = sortIdx[i] -> globally sorted by (row, col)!
+          const bgGather = device.createBindGroup({
+            layout: pEscGather.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: uProds } }, { binding: 1, resource: { buffer: rawColRow } },
+              { binding: 2, resource: { buffer: sortIdx } }, { binding: 7, resource: { buffer: sortKey } },
+            ],
+          });
+          pass = encE2.beginComputePass();
+          pass.setPipeline(pEscGather); pass.setBindGroup(0, bgGather); pass.dispatchWorkgroups(wgsP); pass.end();
+          temps.push(await wg.core.encodeRadixSortKV(encE2, {
+            n: totalProds, keysIn: sortKey, valsIn: sortIdx, keysTmp: sortKeyTmp, valsTmp: sortIdxTmp, bits: 32,
+          }));
+
+          // Mark unique (row, col) starts & scan -> nnzC
+          if (typeof encE2.clearBuffer === "function") encE2.clearBuffer(flags, 0, (totalProds + 1) * 4);
+          const bgMark = device.createBindGroup({
+            layout: pEscMark.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: uProds } }, { binding: 1, resource: { buffer: rawColRow } },
+              { binding: 2, resource: { buffer: sortIdx } }, { binding: 7, resource: { buffer: flags } },
+            ],
+          });
+          pass = encE2.beginComputePass();
+          pass.setPipeline(pEscMark); pass.setBindGroup(0, bgMark); pass.dispatchWorkgroups(wgsP); pass.end();
+          temps.push(await wg.core.encodeExclusiveScan(encE2, { n: totalProds + 1, input: flags, output: outOff }));
+          encE2.copyBufferToBuffer(outOff, totalProds * 4, rdLast, 0, 4);
+          device.queue.submit([encE2.finish()]);
 
           await rdLast.mapAsync(GPUMapMode.READ);
           const nnzC = new Uint32Array(rdLast.getMappedRange().slice(0))[0];
           rdLast.unmap();
 
+          // ESC Stage 3: compress duplicate (row, col) runs & build CSR rowPtrC
           const colIdxC = device.createBuffer({ size: Math.max(16, nnzC * 4), usage: S });
           const valsC = device.createBuffer({ size: Math.max(16, nnzC * 4), usage: S });
-          if (nnzC === 0) return { rowPtrC, colIdxC, valsC, nnzC };
+          const outColRow = device.createBuffer({ size: Math.max(16, 2 * nnzC * 4), usage: S });
+          const outRows = device.createBuffer({ size: Math.max(16, nnzC * 4), usage: S });
+          const uComp = makeUniform(new Uint32Array([totalProds, nnzC, 0, 0]));
+          temps.push(outColRow, outRows, uComp);
 
-          const ptrStride = rowsA + 1;
-          packedPtr = device.createBuffer({ size: Math.max(16, 2 * ptrStride * 4), usage: S });
-          uFill = makeUniform(new Uint32Array([rowsA, 0, ptrStride, 0]));
-
-          const enc2 = device.createCommandEncoder({ label: "wgnum:spgemm_numeric" });
-          enc2.copyBufferToBuffer(rowPtrA, 0, packedPtr, 0, ptrStride * 4);
-          enc2.copyBufferToBuffer(rowPtrC, 0, packedPtr, ptrStride * 4, ptrStride * 4);
-          const bgFill = device.createBindGroup({
-            layout: pFill.getBindGroupLayout(0),
+          const encE3 = device.createCommandEncoder({ label: "wgnum:spgemm_esc_compress" });
+          const bgComp = device.createBindGroup({
+            layout: pEscComp.getBindGroupLayout(0),
             entries: [
-              { binding: 0, resource: { buffer: uFill } }, { binding: 1, resource: { buffer: packedPtr } },
-              { binding: 2, resource: { buffer: colIdxA } }, { binding: 3, resource: { buffer: rowPtrB } },
-              { binding: 4, resource: { buffer: colIdxB } }, { binding: 5, resource: { buffer: valsA } },
-              { binding: 6, resource: { buffer: valsB } }, { binding: 7, resource: { buffer: colIdxC } },
-              { binding: 8, resource: { buffer: valsC } },
+              { binding: 0, resource: { buffer: uComp } }, { binding: 1, resource: { buffer: rawColRow } },
+              { binding: 2, resource: { buffer: sortIdx } }, { binding: 3, resource: { buffer: flags } },
+              { binding: 4, resource: { buffer: outOff } }, { binding: 5, resource: { buffer: rawVal } },
+              { binding: 7, resource: { buffer: outColRow } }, { binding: 8, resource: { buffer: valsC } },
             ],
           });
-          const pass2 = enc2.beginComputePass();
-          pass2.setPipeline(pFill); pass2.setBindGroup(0, bgFill); pass2.dispatchWorkgroups(Math.ceil(rowsA / 256)); pass2.end();
-          device.queue.submit([enc2.finish()]);
+          pass = encE3.beginComputePass();
+          pass.setPipeline(pEscComp); pass.setBindGroup(0, bgComp); pass.dispatchWorkgroups(wgsP); pass.end();
+          encE3.copyBufferToBuffer(outColRow, 0, colIdxC, 0, nnzC * 4);
+          encE3.copyBufferToBuffer(outColRow, nnzC * 4, outRows, 0, nnzC * 4);
+          temps.push(await this.encodeCooToCsrPtr(encE3, { rows: rowsA, nnz: nnzC, sortedCooRows: outRows, rowPtrOut: rowPtrC }));
+          device.queue.submit([encE3.finish()]);
           await device.queue.onSubmittedWorkDone();
           return { rowPtrC, colIdxC, valsC, nnzC };
         } finally {
-          hScan?.destroy?.();
-          [countsBuf, rdLast, uCnt, packedPtr, uFill].forEach((b) => b?.destroy?.());
+          for (const t of temps) t?.destroy?.();
         }
       },
 
@@ -3434,10 +3602,10 @@ export function createWgNum(device, options = {}) {
         if (isPow2(n) && n >= 4096 && n <= 4194304) {
           return this.encodeFft1dFourStep(encoder, { n, batch, input, output, inverse, scale });
         }
-        // Bluestein padded power-of-2 length M >= max(64, 2*n - 1)
+        // Bluestein padded power-of-2 length M >= max(64, 2*n - 1), capped at N <= 2,097,152 (M <= 4,194,304)
+        if (n > 2097152) throw new RangeError(`encodeFft1dArbitrary: n=${n} exceeds max Bluestein length (2,097,152)`);
         let m = 64;
-        while (m < 2 * n - 1) m <<= 1;
-        if (m > 4194304) throw new RangeError(`encodeFft1dArbitrary: n=${n} exceeds max Bluestein padded length`);
+        while (m < 2 * n - 1) m *= 2;
 
         const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
         const bufA = device.createBuffer({ size: batch * m * 8, usage: S });
