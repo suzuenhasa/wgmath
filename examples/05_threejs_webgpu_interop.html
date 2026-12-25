@@ -2,16 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>wgnum Example 05 — Ultra-HD 512x512 3-IFFT Ocean (Three.js WebGPU + wgFFT)</title>
+  <title>wgnum Example 05 — 3-Cascade Photorealistic FFT Ocean (Three.js WebGPU + wgFFT)</title>
   <style>
-    body { margin: 0; background: #040914; color: #e6edf8; font-family: system-ui, sans-serif; overflow: hidden; }
+    body { margin: 0; background: #030712; color: #e6edf8; font-family: system-ui, sans-serif; overflow: hidden; }
     #hud {
       position: fixed; top: 14px; left: 14px; z-index: 10;
-      background: rgba(8, 13, 24, 0.80); border: 1px solid rgba(102, 217, 255, 0.25); border-radius: 12px;
-      padding: 13px 16px; max-width: 405px; backdrop-filter: blur(10px);
+      background: rgba(6, 10, 20, 0.78); border: 1px solid rgba(102, 217, 255, 0.25); border-radius: 12px;
+      padding: 13px 16px; max-width: 410px; backdrop-filter: blur(10px);
     }
     #hud h1 { margin: 0 0 4px; font-size: 1.02rem; color: #66d9ff; }
-    #hud p { margin: 0 0 10px; font-size: 0.82rem; color: #b4c2dc; line-height: 1.45; }
+    #hud p { margin: 0 0 10px; font-size: 0.81rem; color: #b4c2dc; line-height: 1.45; }
     #hud code { color: #34d399; }
     .row { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; font-size: 0.81rem; font-family: ui-monospace, monospace; }
     .row span.lbl { min-width: 112px; color: #cbd5e1; }
@@ -39,39 +39,51 @@
 <body>
   <div id="hud">
     <a href="./">&larr; All Examples</a>
-    <h1>05 &bull; Ultra-HD <code>512&times;512</code> 3-IFFT Ocean (<code>wgnum</code> + Three.js)</h1>
-    <p><strong>4&times; Higher Resolution + 12&times; Fewer Wasted Triangles!</strong> Runs <strong>3 batched <code>512&times;512</code> 2D Inverse <code>wgFFT</code>s</strong> every frame and samples <strong>2 rotated non-repeating cascades</strong> onto a single seamless <strong>263,169-vertex radial clipmap</strong> (~5 cm/vertex up close, stretching seamlessly 400 m to the horizon!).</p>
+    <h1>05 &bull; 3-Cascade Photorealistic <code>wgFFT</code> Ocean</h1>
+    <p><strong>Zero fake sine waves &bull; 100% Real Multi-Scale GPU FFT!</strong> Runs <strong>9 batched <code>256&times;256</code> 2D Inverse <code>wgFFT</code>s</strong> across <strong>3 independent physical bands</strong> (155 m swells + 29 m sharp wind chops + 5.3 m gravity-capillary ripples), writing exact analytic slopes directly into <strong>3 Three.js <code>StorageTexture</code>s</strong> sampled <strong>per-pixel</strong> with GGX liquid glints &amp; a camera-centered 263k-vertex radial clipmap!</p>
     <div class="presets">
       <button id="p-sunset" class="active">🌅 Sunset</button>
-      <button id="p-tropical">🏝️ Tropical</button>
+      <button id="p-pacific">🏝️ Pacific</button>
       <button id="p-moon">🌙 Moonlit</button>
     </div>
-    <div class="row"><span class="lbl">Wind: <strong id="wval">20</strong> m/s</span><input id="wind" type="range" min="7" max="34" step="1" value="20" /></div>
-    <div class="row"><span class="lbl">Chop: <strong id="cval">1.35</strong></span><input id="chop" type="range" min="0.0" max="2.2" step="0.05" value="1.35" /></div>
-    <div id="stat">Initializing 512x512 wgFFT + Three.js WebGPU...</div>
+    <div class="row"><span class="lbl">Wind: <strong id="wval">18</strong> m/s</span><input id="wind" type="range" min="7" max="32" step="1" value="18" /></div>
+    <div class="row"><span class="lbl">Chop: <strong id="cval">1.35</strong></span><input id="chop" type="range" min="0.0" max="2.0" step="0.05" value="1.35" /></div>
+    <div id="stat">Initializing 3-cascade wgFFT + StorageTexture pipeline...</div>
   </div>
 
   <script type="module">
     import * as THREE from "three/webgpu";
-    import { wgslFn, uniform, positionWorld, normalWorld, cameraPosition, attribute } from "three/tsl";
+    import { wgslFn, uniform, texture, attribute, positionWorld, cameraPosition, vec2 } from "three/tsl";
     import { OrbitControls } from "three/addons/controls/OrbitControls.js";
     import { requestOptimalDevice, createWgNum } from "/sdk/index.js";
 
     const stat = document.getElementById("stat");
 
+    // 3 non-harmonic physical ocean length scales (meters):
+    //   Cascade 0: 155 m rolling open-ocean swells
+    //   Cascade 1:  29 m sharp breaking wind waves
+    //   Cascade 2: 5.3 m glassy gravity-capillary wind ripples
+    const L0 = 155.0;
+    const L1 = 29.0;
+    const L2 = 5.3;
+
     // ========================================================================
-    // 1. Batched 3-Channel 512x512 Tessendorf Ocean Spectrum (H_y, D_x, D_z)
+    // 1. Batched 3-Cascade x 3-Channel Band-Split Ocean Spectrum (9 x 256x256)
+    //    Packs 6 real physical fields into 3 complex 2D IFFTs per cascade:
+    //      ch0 = F(y)      + i * F(div_horiz)   -> (.x = height y,  .y = dDx/dx + dDz/dz)
+    //      ch1 = F(Dx)     + i * F(Dz)          -> (.x = Dx,        .y = Dz)  [exact sharp-crest sign!]
+    //      ch2 = F(dy/dx)  + i * F(dy/dz)       -> (.x = slope X,   .y = slope Z)
     // ========================================================================
-    const TESSENDORF_3_WGSL = /* wgsl */ `
+    const OCEAN_3CASCADE_SPEC_WGSL = /* wgsl */ `
       struct SpecParams {
         N: u32, _p0: u32, _p1: u32, _p2: u32,
         sim_time: f32,
         wind_speed: f32,
         wind_dir: f32,
-        domain_len: f32,
+        _p3: f32,
       }
       @group(0) @binding(0) var<uniform> sp: SpecParams;
-      @group(0) @binding(1) var<storage, read_write> spec_out: array<vec2<f32>>; // 3 * N * N
+      @group(0) @binding(1) var<storage, read_write> spec_out: array<vec2<f32>>; // 9 * N * N
 
       fn hash_u32(v_in: u32) -> u32 {
         var v = v_in * 747796405u + 2891336453u;
@@ -81,181 +93,223 @@
       fn u01(seed: u32) -> f32 {
         return (f32(hash_u32(seed) & 0x00ffffffu) + 0.5) * (1.0 / 16777216.0);
       }
-      fn gauss2(ix: u32, iy: u32) -> vec2<f32> {
-        let s0 = ix * 1973u + iy * 9277u + 26699u;
+      fn gauss2(ix: u32, iy: u32, casc: u32) -> vec2<f32> {
+        let s0 = ix * 1973u + iy * 9277u + casc * 65537u + 26699u;
         let a = max(u01(s0), 1e-6);
         let b = u01(s0 ^ 0x517cc1b7u);
         let r = sqrt(-2.0 * log(a));
         return vec2<f32>(r * cos(6.2831853 * b), r * sin(6.2831853 * b));
       }
-      fn phillips(kx: f32, kz: f32, V: f32, wx: f32, wz: f32) -> f32 {
-        let k2 = kx * kx + kz * kz;
-        if (k2 < 1e-6) { return 0.0; }
-        let L = (V * V) / 9.81;
-        let kL2 = k2 * L * L;
-        let kdotw = (kx * wx + kz * wz) / sqrt(k2);
-        let dir_fwd = select(0.18, 1.0, kdotw > 0.0);
-        let dir_term = (0.12 + 0.88 * kdotw * kdotw) * dir_fwd;
-        let damp = exp(-k2 * 0.008); // preserve finer high-frequency 512x512 waves!
-        return 3.4 * (exp(-1.0 / kL2) / (k2 * k2)) * dir_term * damp;
+
+      fn cascade_domain(c: u32) -> f32 {
+        if (c == 0u) { return 155.0; }
+        if (c == 1u) { return 29.0; }
+        return 5.3;
       }
 
-      @compute @workgroup_size(16, 16)
+      fn band_weight(k: f32, c: u32) -> f32 {
+        // Smooth partition of unity across all wavenumbers -> ZERO double counting!
+        let b01 = smoothstep(0.42, 0.68, k);
+        let b12 = smoothstep(2.6, 3.9, k);
+        if (c == 0u) { return 1.0 - b01; }
+        if (c == 1u) { return b01 * (1.0 - b12); }
+        return b12;
+      }
+
+      fn spectrum_amp(kx: f32, kz: f32, V: f32, wx: f32, wz: f32, c: u32, dk: f32) -> f32 {
+        let k2 = kx * kx + kz * kz;
+        if (k2 < 1e-6) { return 0.0; }
+        let k = sqrt(k2);
+        let bw = band_weight(k, c);
+        if (bw < 1e-4) { return 0.0; }
+
+        let L_p = (V * V) / 9.81;
+        let kL2 = k2 * L_p * L_p;
+        let kdotw = (kx * wx + kz * wz) / k;
+        let dir_fwd = select(0.14, 1.0, kdotw > 0.0);
+        // Wider directional spread at short ripple wavelengths (real ocean physics!)
+        let spread_p = select(select(1.4, 2.2, c == 1u), 3.6, c == 0u);
+        let dir_term = (0.10 + 0.90 * pow(max(abs(kdotw), 1e-4), spread_p)) * dir_fwd;
+
+        // Wind-responsive Phillips/Elfouhaily spectral density S(k) [m^4]
+        let A_base = 0.0022 * (0.42 + 0.045 * V);
+        // Subtle boost in C1/C2 gives crisp glassy ripples & sharp breaking chops
+        let c_boost = select(select(1.35, 1.15, c == 1u), 0.95, c == 0u);
+        let cap_damp = exp(-k2 * 0.00035);
+        let S = A_base * c_boost * (exp(-1.0 / max(kL2, 1e-4)) / (k2 * k2)) * dir_term * cap_damp * bw;
+
+        // Exact discrete Fourier mode amplitude = dk * sqrt(S * 0.5)
+        return dk * sqrt(max(S * 0.5, 0.0));
+      }
+
+      @compute @workgroup_size(16, 16, 1)
       fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let N = sp.N;
-        if (gid.x >= N || gid.y >= N) { return; }
+        let c = gid.z;
+        if (gid.x >= N || gid.y >= N || c >= 3u) { return; }
+
+        let L = cascade_domain(c);
+        let dk = 6.2831853 / L;
 
         let half = i32(N >> 1u);
         let nx = select(i32(gid.x), i32(gid.x) - i32(N), i32(gid.x) >= half);
         let nz = select(i32(gid.y), i32(gid.y) - i32(N), i32(gid.y) >= half);
 
-        let kx = 6.2831853 * f32(nx) / sp.domain_len;
-        let kz = 6.2831853 * f32(nz) / sp.domain_len;
+        let kx = dk * f32(nx);
+        let kz = dk * f32(nz);
         let kmag = sqrt(kx * kx + kz * kz);
-        let omega = sqrt(9.81 * kmag);
+        // Exact gravity-capillary dispersion (surface tension = 370 rad/m)
+        let omega = sqrt(9.81 * kmag * (1.0 + (kmag * kmag) / 136900.0));
 
-        let wx = cos(sp.wind_dir);
-        let wz = sin(sp.wind_dir);
-        let p_pos = sqrt(phillips(kx, kz, sp.wind_speed, wx, wz) * 0.5);
-        let p_neg = sqrt(phillips(-kx, -kz, sp.wind_speed, wx, wz) * 0.5);
+        // Slight wind cross-swell angle offset between cascades for rich natural interference
+        let ang = sp.wind_dir + select(select(-0.18, 0.14, c == 1u), 0.0, c == 0u);
+        let wx = cos(ang);
+        let wz = sin(ang);
+
+        let a_pos = spectrum_amp( kx,  kz, sp.wind_speed, wx, wz, c, dk);
+        let a_neg = spectrum_amp(-kx, -kz, sp.wind_speed, wx, wz, c, dk);
 
         let mx = (N - gid.x) % N;
         let mz = (N - gid.y) % N;
-        let h0_pos = gauss2(gid.x, gid.y) * p_pos;
-        let h0_neg = gauss2(mx, mz) * p_neg;
+        let h0_pos = gauss2(gid.x, gid.y, c) * a_pos;
+        let h0_neg = gauss2(mx, mz, c) * a_neg;
         let h0_neg_c = vec2<f32>(h0_neg.x, -h0_neg.y);
 
         let wt = omega * sp.sim_time;
-        let c = cos(wt);
-        let s = sin(wt);
+        let cs = cos(wt);
+        let sn = sin(wt);
 
-        let e_pos = vec2<f32>(h0_pos.x * c - h0_pos.y * s, h0_pos.x * s + h0_pos.y * c);
-        let e_neg = vec2<f32>(h0_neg_c.x * c + h0_neg_c.y * s, -h0_neg_c.x * s + h0_neg_c.y * c);
+        let e_pos = vec2<f32>(h0_pos.x * cs - h0_pos.y * sn,  h0_pos.x * sn + h0_pos.y * cs);
+        let e_neg = vec2<f32>(h0_neg_c.x * cs + h0_neg_c.y * sn, -h0_neg_c.x * sn + h0_neg_c.y * cs);
         let h = e_pos + e_neg;
 
         let inv_k = select(0.0, 1.0 / kmag, kmag > 1e-5);
-        let dx = vec2<f32>(h.y * kx * inv_k, -h.x * kx * inv_k);
-        let dz = vec2<f32>(h.y * kz * inv_k, -h.x * kz * inv_k);
+
+        // ch0 = (1 - i*|k|) * h  -> IFFT yields (.x = y, .y = div = dDx/dx + dDz/dz < 0 at sharp crests!)
+        let ch0 = vec2<f32>(h.x + kmag * h.y, h.y - kmag * h.x);
+        // ch1 = (+i*kx/|k| - kz/|k|) * h -> IFFT yields (.x = Dx, .y = Dz) pulling vertices INTO sharp crests!
+        let ch1 = vec2<f32>((-kx * h.y - kz * h.x) * inv_k, (kx * h.x - kz * h.y) * inv_k);
+        // ch2 = (+i*kx - kz) * h -> IFFT yields exact analytic slopes (.x = dy/dx, .y = dy/dz)!
+        let ch2 = vec2<f32>(-kx * h.y - kz * h.x, kx * h.x - kz * h.y);
+
+        let plane = N * N;
+        let base_c = c * 3u * plane;
+        let idx = gid.y * N + gid.x;
+        spec_out[base_c + idx]              = ch0;
+        spec_out[base_c + plane + idx]      = ch1;
+        spec_out[base_c + 2u * plane + idx] = ch2;
+      }
+    `;
+
+    // ========================================================================
+    // 2. Pack All 3 Cascades into:
+    //      - `disp_buf[3 * 256 * 256]` (dx, y, dz, foam) for 3D vertex mesh
+    //      - 3 Three.js `StorageTexture(256, 256)` (`rgba16float`) storing
+    //        (sx_displaced, sz_displaced, persistent_foam, height_y)
+    //        sampled PER-PIXEL in Three.js with hardware bilinear filtering!
+    // ========================================================================
+    const PACK_CASCADES_WGSL = /* wgsl */ `
+      struct PackParams {
+        N: u32, _p0: u32, _p1: u32, _p2: u32,
+        chop_scale: f32,
+        foam_decay: f32,
+        _p3: f32, _p4: f32,
+      }
+      @group(0) @binding(0) var<uniform> pp: PackParams;
+      @group(0) @binding(1) var<storage, read> fft_9: array<vec2<f32>>;
+      @group(0) @binding(2) var<storage, read_write> foam_state: array<f32>;
+      @group(0) @binding(3) var<storage, read_write> disp_out: array<vec4<f32>>;
+      @group(0) @binding(4) var tex_c0: texture_storage_2d<rgba16float, write>;
+      @group(0) @binding(5) var tex_c1: texture_storage_2d<rgba16float, write>;
+      @group(0) @binding(6) var tex_c2: texture_storage_2d<rgba16float, write>;
+
+      @compute @workgroup_size(16, 16, 1)
+      fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+        let N = pp.N;
+        let c = gid.z;
+        if (gid.x >= N || gid.y >= N || c >= 3u) { return; }
 
         let plane = N * N;
         let idx = gid.y * N + gid.x;
-        spec_out[idx]              = h;
-        spec_out[plane + idx]      = dx;
-        spec_out[2u * plane + idx] = dz;
+        let base_c = c * 3u * plane;
+
+        let c0 = fft_9[base_c + idx];              // (.x = y,  .y = div)
+        let c1 = fft_9[base_c + plane + idx];      // (.x = Dx, .y = Dz)
+        let c2 = fft_9[base_c + 2u * plane + idx]; // (.x = dy/dx, .y = dy/dz)
+
+        // Cascade-specific chop factor (pinches C0/C1 crests crisp without folding C2 micro-ripples!)
+        let chop_c = pp.chop_scale * select(select(0.45, 0.90, c == 1u), 1.05, c == 0u);
+        let y   = c0.x;
+        let div = c0.y;
+        let dx  = c1.x * chop_c;
+        let dz  = c1.y * chop_c;
+
+        // Exact displaced-surface slope correction: pinched crests get steeper, crisp lighting!
+        let slope_denom = max(1.0 + 0.55 * chop_c * div, 0.42);
+        let sx = c2.x / slope_denom;
+        let sz = c2.y / slope_denom;
+
+        // Real Jacobian crest-breaking whitecap foam (div < 0 at breaking crests!)
+        let jac = 1.0 + chop_c * div;
+        let foam_thresh = select(0.56, 0.48, c == 0u);
+        let fresh = clamp((foam_thresh - jac) * 1.85, 0.0, 1.0);
+        let f_idx = c * plane + idx;
+        let foam = max(foam_state[f_idx] * pp.foam_decay, fresh);
+        foam_state[f_idx] = foam;
+
+        disp_out[f_idx] = vec4<f32>(dx, y, dz, foam);
+
+        let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+        let packed = vec4<f32>(sx, sz, foam, y);
+        if (c == 0u) {
+          textureStore(tex_c0, coord, packed);
+        } else if (c == 1u) {
+          textureStore(tex_c1, coord, packed);
+        } else {
+          textureStore(tex_c2, coord, packed);
+        }
       }
     `;
 
     // ========================================================================
-    // 2. Pack 512x512 3-IFFT -> Unified `field[512*512]` (dx, y, dz, foam)
-    //    with Exact Tessendorf Folding Jacobian + Persistent Foam Decay!
-    // ========================================================================
-    const PACK_FIELD_WGSL = /* wgsl */ `
-      struct PackParams {
-        N: u32, _p0: u32, _p1: u32, _p2: u32,
-        tile_len: f32,
-        height_scale: f32,
-        chop_scale: f32,
-        foam_decay: f32,
-      }
-      @group(0) @binding(0) var<uniform> pp: PackParams;
-      @group(0) @binding(1) var<storage, read> fft_3: array<vec2<f32>>;
-      @group(0) @binding(2) var<storage, read_write> foam_state: array<f32>;
-      @group(0) @binding(3) var<storage, read_write> field_out: array<vec4<f32>>; // (dx, y, dz, foam)
-
-      fn raw_disp(x: u32, z: u32, N: u32) -> vec3<f32> {
-        let plane = N * N;
-        let idx = z * N + x;
-        let y  = fft_3[idx].x * pp.height_scale;
-        let dx = fft_3[plane + idx].x * pp.height_scale * pp.chop_scale;
-        let dz = fft_3[2u * plane + idx].x * pp.height_scale * pp.chop_scale;
-        return vec3<f32>(dx, y, dz);
-      }
-
-      @compute @workgroup_size(16, 16)
-      fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-        let N = pp.N;
-        if (gid.x >= N || gid.y >= N) { return; }
-        let mask = N - 1u;
-        let x = gid.x; let z = gid.y;
-        let xm = (x + N - 1u) & mask; let xp = (x + 1u) & mask;
-        let zm = (z + N - 1u) & mask; let zp = (z + 1u) & mask;
-
-        let dC = raw_disp(x, z, N);
-        let dL = raw_disp(xm, z, N); let dR = raw_disp(xp, z, N);
-        let dD = raw_disp(x, zm, N); let dU = raw_disp(x, zp, N);
-
-        let inv2s = 0.5 * f32(N) / pp.tile_len;
-        let jxx = 1.0 + (dR.x - dL.x) * inv2s;
-        let jzz = 1.0 + (dU.z - dD.z) * inv2s;
-        let jxz = (dU.x - dD.x) * inv2s;
-        let jzx = (dR.z - dL.z) * inv2s;
-        let jac = jxx * jzz - jxz * jzx;
-
-        let idx = z * N + x;
-        let fresh = clamp((0.66 - jac) * 1.65, 0.0, 1.0);
-        let foam = max(foam_state[idx] * pp.foam_decay, fresh);
-        foam_state[idx] = foam;
-
-        field_out[idx] = vec4<f32>(dC.x, dC.y, dC.z, foam);
-      }
-    `;
-
-    // ========================================================================
-    // 3. Single Seamless 513x513 Radial Clipmap Bridge (263,169 Vertices!):
-    //    - Concentrates ~5 cm ultra-HD resolution right in front of the camera!
-    //    - Smoothly expands out to +/- 220 m to the horizon with ZERO tile seams!
-    //    - Samples 2 rotated non-repeating cascades from the 512x512 wgFFT field!
+    // 3. Camera-Centered 513x513 Radial Clipmap Bridge (263,169 Vertices!):
+    //    - Anchored right in front of the camera -> ~4 cm/vertex in foreground!
+    //    - Sums 3D Gerstner displacement across all 3 physical wgFFT cascades!
+    //    - Smoothly attenuates height at outer rim -> razor-sharp flat horizon!
     //    - Writes directly into Three.js StorageBufferAttributes (vec4<f32>)!
     // ========================================================================
     const CLIPMAP_BRIDGE_WGSL = /* wgsl */ `
       struct ClipParams {
-        N: u32,           // 512 (FFT grid)
-        V: u32,           // 513 (mesh verts per side)
+        N: u32,
+        V: u32,
         _p0: u32, _p1: u32,
-        tile1: f32,       // primary swell period (e.g. 56 m)
-        tile2: f32,       // rotated detail cascade period (e.g. 16.5 m)
-        cam_x: f32,       // camera focus X (keeps ultra-HD density wherever you orbit!)
-        cam_z: f32,       // camera focus Z
+        focus_x: f32,
+        focus_z: f32,
+        _p2: f32, _p3: f32,
       }
       @group(0) @binding(0) var<uniform> cp: ClipParams;
-      @group(0) @binding(1) var<storage, read> field: array<vec4<f32>>;
+      @group(0) @binding(1) var<storage, read> disp_3: array<vec4<f32>>;
       @group(0) @binding(2) var<storage, read_write> pos_vram: array<vec4<f32>>;
-      @group(0) @binding(3) var<storage, read_write> nrm_vram: array<vec4<f32>>;
-      @group(0) @binding(4) var<storage, read_write> col_vram: array<vec4<f32>>;
+      @group(0) @binding(3) var<storage, read_write> meta_vram: array<vec4<f32>>; // (bx, bz, y_raw, edge_fade)
 
-      fn sample_bilinear(wx: f32, wz: f32, period: f32, N: u32) -> vec4<f32> {
+      fn sample_disp(wx: f32, wz: f32, period: f32, casc: u32, N: u32) -> vec4<f32> {
         let fn_f = f32(N);
         let mask = N - 1u;
-        let u = fract(wx / period) * fn_f;
-        let v = fract(wz / period) * fn_f;
-        let x0 = u32(floor(u)) & mask;
-        let z0 = u32(floor(v)) & mask;
+        // -0.5 aligns bilinear grid with GPU textureSample texel centers!
+        let u = fract(wx / period) * fn_f - 0.5;
+        let v = fract(wz / period) * fn_f - 0.5;
+        let fu = floor(u);
+        let fv = floor(v);
+        let x0 = u32(i32(fu) + i32(N)) & mask;
+        let z0 = u32(i32(fv) + i32(N)) & mask;
         let x1 = (x0 + 1u) & mask;
         let z1 = (z0 + 1u) & mask;
-        let fx = fract(u);
-        let fz = fract(v);
-        let a = mix(field[z0 * N + x0], field[z0 * N + x1], fx);
-        let b = mix(field[z1 * N + x0], field[z1 * N + x1], fx);
+        let fx = u - fu;
+        let fz = v - fv;
+        let base_c = casc * N * N;
+        let a = mix(disp_3[base_c + z0 * N + x0], disp_3[base_c + z0 * N + x1], fx);
+        let b = mix(disp_3[base_c + z1 * N + x0], disp_3[base_c + z1 * N + x1], fx);
         return mix(a, b, fz);
-      }
-
-      // 2-cascade non-repeating ocean displacement (56 m main swells + rotated 16.5 m choppy ripples!)
-      fn eval_ocean(wx: f32, wz: f32, N: u32, dist_att: f32) -> vec4<f32> {
-        let s1 = sample_bilinear(wx, wz, cp.tile1, N);
-        // Rotate 2nd cascade by 37 degrees so ZERO repeating grid pattern ever appears!
-        let ca = 0.7986355; let sa = 0.6018150;
-        let rx = wx * ca - wz * sa;
-        let rz = wx * sa + wz * ca;
-        let s2 = sample_bilinear(rx, rz, cp.tile2, N);
-        let dx2 = s2.x * ca + s2.z * sa;
-        let dz2 = -s2.x * sa + s2.z * ca;
-        let w2 = 0.30 * dist_att;
-        return vec4<f32>(
-          s1.x + dx2 * w2,
-          s1.y + s2.y * w2,
-          s1.z + dz2 * w2,
-          clamp(s1.w + s2.w * 0.55 * dist_att, 0.0, 1.0)
-        );
       }
 
       @compute @workgroup_size(16, 16)
@@ -264,79 +318,116 @@
         let N = cp.N;
         if (gid.x >= V || gid.y >= V) { return; }
 
-        // Smooth cubic radial grid warp:
-        //   Near center (u ~ 0): ~5.4 cm spacing (ultra-crisp 3D geometry!)
-        //   Far horizon (|u| = 1): reaches +/- 230 m seamlessly in ONE mesh!
+        // Cubic radial warp anchored right in front of the viewer:
+        //   Foreground (u ~ 0): ~4.7 cm vertex spacing!
+        //   Horizon rim (|u| = 1): +/- 340 m seamlessly in ONE mesh!
         let u = (f32(gid.x) / f32(V - 1u)) * 2.0 - 1.0;
         let v = (f32(gid.y) / f32(V - 1u)) * 2.0 - 1.0;
-        let bx = u * (14.0 + 216.0 * u * u) + cp.cam_x;
-        let bz = v * (14.0 + 216.0 * v * v) + cp.cam_z;
+        let bx = u * (12.0 + 328.0 * u * u) + cp.focus_x;
+        let bz = v * (12.0 + 328.0 * v * v) + cp.focus_z;
 
-        // Local grid cell size (controls normal finite-diff step & smooth horizon anti-aliasing)
-        let du = 2.0 / f32(V - 1u);
-        let dx_loc = (14.0 + 648.0 * u * u) * du;
-        let dz_loc = (14.0 + 648.0 * v * v) * du;
-        let eps = clamp(0.5 * max(dx_loc, dz_loc), 0.08, 1.4);
+        let r = length(vec2<f32>(bx - cp.focus_x, bz - cp.focus_z));
+        // Clean marine horizon attenuation near outer rim (eliminates wobbly far wall!)
+        let edge_fade = 1.0 - smoothstep(190.0, 320.0, r);
+        let att1 = edge_fade * exp(-r * 0.0055);
+        let att2 = edge_fade * exp(-r * 0.025);
 
-        let r_dist = length(vec2<f32>(bx - cp.cam_x, bz - cp.cam_z));
-        let detail_att = exp(-r_dist * 0.0085);
+        let d0 = sample_disp(bx, bz, 155.0, 0u, N) * edge_fade;
+        let d1 = sample_disp(bx, bz,  29.0, 1u, N) * att1;
+        let d2 = sample_disp(bx, bz,   5.3, 2u, N) * att2;
 
-        let oC = eval_ocean(bx, bz, N, detail_att);
-        let oL = eval_ocean(bx - eps, bz, N, detail_att);
-        let oR = eval_ocean(bx + eps, bz, N, detail_att);
-        let oD = eval_ocean(bx, bz - eps, N, detail_att);
-        let oU = eval_ocean(bx, bz + eps, N, detail_att);
-
-        // Exact 3D displaced surface cross-product normal!
-        let tX = vec3<f32>(2.0 * eps + (oR.x - oL.x), oR.y - oL.y, oR.z - oL.z);
-        let tZ = vec3<f32>(oU.x - oD.x, oU.y - oD.y, 2.0 * eps + (oU.z - oD.z));
-        let nrm = normalize(cross(tZ, tX));
+        let disp = d0.xyz + d1.xyz + d2.xyz;
 
         let v_idx = gid.y * V + gid.x;
-        pos_vram[v_idx] = vec4<f32>(bx + oC.x, oC.y, bz + oC.z, 1.0);
-        nrm_vram[v_idx] = vec4<f32>(nrm.x, nrm.y, nrm.z, 0.0);
-        let crest = clamp((oC.y + 0.45) * 0.48, 0.0, 1.0);
-        col_vram[v_idx] = vec4<f32>(oC.w, crest, detail_att, 1.0);
+        pos_vram[v_idx]  = vec4<f32>(bx + disp.x, disp.y, bz + disp.z, 1.0);
+        meta_vram[v_idx] = vec4<f32>(bx, bz, disp.y, edge_fade);
       }
     `;
 
     // ========================================================================
-    // 4. Per-Pixel Photorealistic Atmospheric Sky & Water Optics (Three.js TSL)
+    // 4. Photorealistic Sky Dome + Per-Pixel 3-Cascade FFT Water Optics (TSL)
+    //    - ZERO fake sine waves -> ZERO plaid striations!
+    //    - True Trowbridge-Reitz GGX specular BRDF -> crisp diamond liquid glints!
+    //    - Trough ambient occlusion + emerald backlit SSS -> true liquid weight!
+    //    - Multi-octave value-noise lacy whitecap seafoam -> crisp froth & veins!
     // ========================================================================
+    const noiseHelpersFn = wgslFn(`
+      fn fbm_clouds(p_in: vec2<f32>) -> f32 {
+        var p = p_in;
+        var val = 0.0;
+        var amp = 0.52;
+        for (var i = 0; i < 4; i = i + 1) {
+          let fl = floor(p);
+          let fr = fract(p);
+          let sm = fr * fr * (3.0 - 2.0 * fr);
+          let h00 = fract(sin(dot(fl, vec2<f32>(127.1, 311.7))) * 43758.5453);
+          let h10 = fract(sin(dot(fl + vec2<f32>(1.0, 0.0), vec2<f32>(127.1, 311.7))) * 43758.5453);
+          let h01 = fract(sin(dot(fl + vec2<f32>(0.0, 1.0), vec2<f32>(127.1, 311.7))) * 43758.5453);
+          let h11 = fract(sin(dot(fl + vec2<f32>(1.0, 1.0), vec2<f32>(127.1, 311.7))) * 43758.5453);
+          let n = mix(mix(h00, h10, sm.x), mix(h01, h11, sm.x), sm.y);
+          val = val + amp * n;
+          p = vec2<f32>(p.x * 1.72 - p.y * 1.18, p.x * 1.18 + p.y * 1.72) + vec2<f32>(17.3, 9.1);
+          amp = amp * 0.5;
+        }
+        return val;
+      }
+    `);
+
     const skyColorFn = wgslFn(`
-      fn sky_color(dir_in: vec3<f32>, sun_dir: vec3<f32>, zenith_col: vec3<f32>, horiz_col: vec3<f32>, sun_col: vec3<f32>) -> vec3<f32> {
+      fn sky_color(
+        dir_in: vec3<f32>,
+        sun_dir: vec3<f32>,
+        zenith_col: vec3<f32>,
+        horiz_col: vec3<f32>,
+        sun_col: vec3<f32>,
+        cloud_lit: vec3<f32>,
+        cloud_dark: vec3<f32>
+      ) -> vec3<f32> {
         let d = normalize(dir_in);
         let elev = clamp(d.y, 0.0, 1.0);
-        let grad = pow(1.0 - elev, 3.2);
+        // Deep Rayleigh-like zenith transition -> crisp high-contrast sky reflection in water!
+        let grad = pow(max(1.0 - elev, 1e-4), 4.2);
         var col = mix(zenith_col, horiz_col, grad);
-        let mu = max(dot(d, normalize(sun_dir)), 0.0);
-        let halo = pow(mu, 10.0) * 0.42 + pow(mu, 90.0) * 0.85;
-        let disk = smoothstep(0.99935, 0.99985, mu) * 5.5;
-        col = col + sun_col * (halo + disk);
-        if (d.y > 0.015) {
-          let p = d.xz / (d.y + 0.14);
-          let w1 = sin(p.x * 1.4 + p.y * 0.7) * cos(p.y * 1.1 - p.x * 0.5);
-          let w2 = sin(p.x * 3.1 - p.y * 2.2) * 0.5;
-          let cloud = smoothstep(0.25, 0.95, (w1 + w2) * 0.5 + 0.5) * smoothstep(0.015, 0.25, d.y) * smoothstep(0.85, 0.2, d.y);
-          let c_tint = mix(horiz_col * 1.15, sun_col * 1.25, pow(mu, 4.0));
-          col = mix(col, c_tint, cloud * 0.24);
+
+        let L = normalize(sun_dir);
+        let mu = max(dot(d, L), 1e-4);
+        let mie_wide = pow(mu, 8.0) * 0.35;
+        let mie_core = pow(mu, 110.0) * 1.25;
+        let disk = smoothstep(0.9994, 0.99985, mu) * 8.0;
+        col = col + sun_col * (mie_wide + mie_core + disk);
+
+        // Volumetric-lit FBM cloud layer (gives gorgeous contrast in liquid wave reflections!)
+        if (d.y > 0.012) {
+          let p = d.xz / (d.y + 0.16);
+          let c_n = fbm_clouds(p * 0.72 + vec2<f32>(1.4, -0.8));
+          let c_d = fbm_clouds(p * 1.65 - vec2<f32>(0.5, 1.9));
+          let c_density = smoothstep(0.46, 0.84, c_n * 0.75 + c_d * 0.30);
+          let elev_mask = smoothstep(0.012, 0.18, d.y) * smoothstep(0.92, 0.15, d.y);
+          let c_shade = mix(cloud_dark, cloud_lit, clamp(0.28 + 0.72 * pow(mu, 2.5) + (c_d - 0.5) * 0.4, 0.0, 1.0));
+          col = mix(col, c_shade, c_density * elev_mask * 0.65);
         }
         return col;
       }
-    `);
+    `, [noiseHelpersFn]);
 
     const waterShadeFn = wgslFn(`
       fn water_shade(
         posW: vec3<f32>,
-        nrmW: vec3<f32>,
         camPos: vec3<f32>,
-        physAttr: vec3<f32>,
+        meta: vec4<f32>,
+        tap0: vec4<f32>,
+        tap1: vec4<f32>,
+        tap2: vec4<f32>,
+        tap3: vec4<f32>,
         sunDir: vec3<f32>,
         zenithCol: vec3<f32>,
         horizCol: vec3<f32>,
         sunCol: vec3<f32>,
+        cloudLit: vec3<f32>,
+        cloudDark: vec3<f32>,
         deepCol: vec3<f32>,
         sssCol: vec3<f32>,
+        sunPower: f32,
         simTime: f32
       ) -> vec3<f32> {
         let toCam = camPos - posW;
@@ -344,100 +435,131 @@
         let V = toCam / max(dist, 1e-4);
         let L = normalize(sunDir);
 
-        // Multi-octave per-pixel capillary ripples (distance-faded for silk-smooth horizon!)
-        let detail_fade = exp(-dist * 0.011);
-        let p = posW.xz;
-        let t = simTime;
-        let a1 = dot(p, vec2<f32>( 2.35,  1.45)) + t * 2.7;
-        let a2 = dot(p, vec2<f32>(-1.95,  2.65)) - t * 3.2;
-        let a3 = dot(p, vec2<f32>( 5.10, -3.50)) + t * 4.5;
-        let a4 = dot(p, vec2<f32>(-6.20, -4.40)) - t * 5.4;
-        let a5 = dot(p, vec2<f32>(10.40,  7.10)) + t * 7.0;
+        let restXZ    = meta.xy;
+        let wave_y    = meta.z;
+        let edge_fade = meta.w;
 
-        let gx = (cos(a1) * 2.35 * 0.036
-                - cos(a2) * 1.95 * 0.028
-                + cos(a3) * 5.10 * 0.015
-                - cos(a4) * 6.20 * 0.010
-                + cos(a5) * 10.4 * 0.005) * detail_fade;
-        let gz = (cos(a1) * 1.45 * 0.036
-                + cos(a2) * 2.65 * 0.028
-                - cos(a3) * 3.50 * 0.015
-                - cos(a4) * 4.40 * 0.010
-                + cos(a5) * 7.10 * 0.005) * detail_fade;
+        // Smooth distance-based cascade attenuation (anti-aliases far horizon while staying 4K-razor-sharp close up!)
+        let f0 = edge_fade;
+        let f1 = edge_fade * exp(-dist * 0.0042);
+        let f2 = edge_fade * exp(-dist * 0.014);
+        let f3 = edge_fade * exp(-dist * 0.048);
 
-        let N = normalize(normalize(nrmW) + vec3<f32>(-gx, 0.0, -gz));
+        // Rotate micro-ripple tap3 slopes (53 deg) back to world axes for extra glassy sparkle
+        let ca = 0.6018150; let sa = 0.7986355;
+        let sx3 = (ca * tap3.x + sa * tap3.y) * 0.42 * f3;
+        let sz3 = (-sa * tap3.x + ca * tap3.y) * 0.42 * f3;
 
-        // Exact Schlick Fresnel (IOR 1.333 -> F0 = 0.02)
-        let ndotv = max(dot(N, V), 0.001);
-        let fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
+        // 100% REAL PER-PIXEL 3-CASCADE wgFFT NORMAL (ZERO fake sine waves -> ZERO striations!)
+        let sx = tap0.x * f0 + tap1.x * f1 + tap2.x * f2 + sx3;
+        let sz = tap0.y * f0 + tap1.y * f1 + tap2.y * f2 + sz3;
+        let N = normalize(vec3<f32>(-sx, 1.0, -sz));
 
-        // Sky mirror reflection
+        // Exact Schlick Fresnel for real seawater (IOR = 1.333 -> F0 = 0.02)
+        let ndotv = max(dot(N, V), 0.002);
+        let fresnel = 0.02 + 0.98 * pow(max(1.0 - ndotv, 1e-4), 5.0);
+
+        // Trough ambient occlusion (deep wave valleys block low sky light -> real liquid weight!)
+        let trough_ao = smoothstep(-2.4, 1.6, wave_y);
+
+        // Mirror sky + cloud reflection
         var R = reflect(-V, N);
-        R.y = max(R.y, 0.008);
-        let refl_col = sky_color(R, L, zenithCol, horizCol, sunCol);
+        R.y = max(R.y, 0.006);
+        let refl_col = sky_color(R, L, zenithCol, horizCol, sunCol, cloudLit, cloudDark) * (0.58 + 0.42 * trough_ao);
 
-        // Deep water + Emerald Subsurface Scattering (SSS) in backlit crests
-        let foam_j = physAttr.x;
-        let crest  = physAttr.y;
-        let ndotl  = max(dot(N, L), 0.0);
-        let sss_dir = pow(max(dot(V, -L + N * 0.45), 0.0), 4.0);
-        let sss_up  = pow(max(dot(N, vec3<f32>(0.0, 1.0, 0.0)), 0.0), 2.0) * 0.35;
-        let sss_amt = (sss_dir * 1.2 + sss_up) * (0.22 + 0.98 * crest);
-        let water_body = deepCol * (0.45 + 0.55 * ndotl) + sssCol * sss_amt * (0.5 + 0.5 * sunCol);
+        // Deep abyssal seawater body + translucent emerald/cyan crest Subsurface Scattering (SSS)
+        let ndotl = max(dot(N, L), 0.0);
+        let crest_h = smoothstep(-0.15, 2.2, wave_y);
+        let back_lit = pow(max(dot(V, normalize(-L + N * 0.55)), 1e-4), 4.5);
+        let up_scatter = pow(max(N.y, 1e-4), 3.0) * 0.22;
+        let sss_amt = (back_lit * 1.45 + up_scatter * (0.35 + 0.65 * ndotl)) * crest_h;
+        let water_body = deepCol * (0.28 + 0.72 * trough_ao) + sssCol * sss_amt * (0.35 + 0.65 * sunCol);
 
-        var col = mix(water_body, refl_col, clamp(fresnel * 1.08, 0.0, 0.96));
+        var col = mix(water_body, refl_col, clamp(fresnel * 1.02, 0.0, 0.98));
 
-        // Dual-lobe sun glitter sparkles
+        // Per-pixel lacy whitecap seafoam from REAL 3-cascade wgFFT Jacobian folding!
+        let raw_foam = clamp(tap0.z * 0.95 + tap1.z * 0.85 + tap2.z * 0.25, 0.0, 1.4);
+        let fp = restXZ * 0.55 + vec2<f32>(simTime * 0.16, -simTime * 0.11);
+        let f_coarse = fbm_clouds(fp);
+        let f_fine   = fbm_clouds(fp * 3.4 + vec2<f32>(f_coarse * 1.8, -f_coarse * 1.4));
+        let foam_web = clamp(f_coarse * 0.52 + f_fine * 0.58, 0.0, 1.0);
+        // Crisp lacy threshold (sharp veins & frothy patches, never blurry vertex blobs!)
+        let foam_mask = smoothstep(0.32, 0.78, raw_foam * (0.45 + 0.95 * foam_web)) * exp(-dist * 0.0045);
+
+        // True Trowbridge-Reitz GGX Microfacet Specular BRDF (crystal-sharp liquid glints, ZERO latex!)
+        let rough = clamp(0.022 + dist * 0.00055 + foam_mask * 0.45, 0.022, 0.52);
+        let a = rough * rough;
+        let a2 = a * a;
         let H = normalize(L + V);
         let ndoth = max(dot(N, H), 0.0);
-        let spec_broad = pow(ndoth, 95.0) * 0.55;
-        let spec_glint = pow(ndoth, 1200.0) * 6.8;
-        col = col + sunCol * (spec_broad + spec_glint) * (0.35 + 0.65 * fresnel);
+        let d_den = ndoth * ndoth * (a2 - 1.0) + 1.0;
+        let D = a2 / (3.14159265 * d_den * d_den + 1e-6);
+        let k_g = (rough + 1.0) * (rough + 1.0) * 0.125;
+        let G = (ndotv / (ndotv * (1.0 - k_g) + k_g)) * (ndotl / (ndotl * (1.0 - k_g) + k_g));
+        let spec_ggx = min((D * G * fresnel) / max(4.0 * ndotv * ndotl, 0.004), 38.0);
+        col = col + sunCol * spec_ggx * sunPower * (1.0 - foam_mask * 0.85);
 
-        // Lacy cellular seafoam from real 512x512 Tessendorf Jacobian
-        let fp = p * 0.72 + vec2<f32>(t * 0.24, -t * 0.17);
-        let f1 = sin(fp.x * 2.4 + sin(fp.y * 2.9)) * cos(fp.y * 2.2 - cos(fp.x * 2.1));
-        let f2 = sin(fp.x * 6.5 - fp.y * 5.7 + t * 0.5) * cos(fp.y * 7.1 + fp.x * 5.2);
-        let lace = clamp((f1 * 0.55 + f2 * 0.45) * 0.5 + 0.52, 0.0, 1.0);
-        let foam_mask = smoothstep(0.18, 0.74, foam_j * (0.55 + 0.85 * lace)) * exp(-dist * 0.005);
-        let foam_col = mix(horizCol * 0.85 + vec3<f32>(0.25), vec3<f32>(0.96, 0.98, 1.0), 0.55 + 0.45 * ndotl);
-        col = mix(col, foam_col, clamp(foam_mask * 0.92, 0.0, 0.95));
+        // Foam lighting (shaded softly with sky + warm sun/moon rim)
+        let foam_lit = mix(horizCol * 0.55 + zenithCol * 0.35, vec3<f32>(0.96, 0.98, 1.0) * (0.45 + 0.55 * sunCol), 0.35 + 0.65 * ndotl);
+        col = mix(col, foam_lit, clamp(foam_mask * 0.92, 0.0, 0.94));
 
-        // Seamless horizon haze blending into sky dome
-        let fog_f = 1.0 - exp(-pow(dist * 0.0085, 2.0));
-        let horiz_view = sky_color(normalize(vec3<f32>(-V.x, 0.02, -V.z)), L, zenithCol, horizCol, sunCol);
-        col = mix(col, horiz_view, clamp(fog_f, 0.0, 1.0));
+        // Atmospheric marine horizon haze seamlessly fusing into sky dome
+        let fog_f = 1.0 - exp(-pow(max(dist * 0.0052, 1e-4), 2.2));
+        let horiz_dir = normalize(vec3<f32>(-V.x, 0.015, -V.z));
+        let horiz_sky = sky_color(horiz_dir, L, zenithCol, horizCol, sunCol, cloudLit, cloudDark);
+        col = mix(col, horiz_sky, clamp(fog_f, 0.0, 1.0));
 
         return col;
       }
-    `, [skyColorFn]);
+    `, [skyColorFn, noiseHelpersFn]);
 
     const PRESETS = {
       sunset: {
-        sunDir: new THREE.Vector3(0.55, 0.145, -0.82).normalize(),
-        zenith: new THREE.Color(0x0b1c3d),
-        horiz:  new THREE.Color(0xd97343),
-        sunCol: new THREE.Color(0xffb86c),
-        deep:   new THREE.Color(0x03172b),
-        sss:    new THREE.Color(0x0a8f88),
+        sunDir:    new THREE.Vector3(0.45, 0.12, -0.88).normalize(),
+        zenith:    new THREE.Color(0x061026),
+        horiz:     new THREE.Color(0xc96238),
+        sunCol:    new THREE.Color(0xffb45c),
+        cloudLit:  new THREE.Color(0xf2935c),
+        cloudDark: new THREE.Color(0x1f2136),
+        deep:      new THREE.Color(0x010d1b),
+        sss:       new THREE.Color(0x067d75),
+        sunPower:  1.15,
       },
-      tropical: {
-        sunDir: new THREE.Vector3(0.38, 0.62, -0.68).normalize(),
-        zenith: new THREE.Color(0x1659a8),
-        horiz:  new THREE.Color(0x9bd7f2),
-        sunCol: new THREE.Color(0xfff4d6),
-        deep:   new THREE.Color(0x022845),
-        sss:    new THREE.Color(0x0ec4b8),
+      pacific: {
+        sunDir:    new THREE.Vector3(0.32, 0.52, -0.79).normalize(),
+        zenith:    new THREE.Color(0x0d3b7d),
+        horiz:     new THREE.Color(0x88c7e8),
+        sunCol:    new THREE.Color(0xfff5dc),
+        cloudLit:  new THREE.Color(0xf5f8fc),
+        cloudDark: new THREE.Color(0x5b7699),
+        deep:      new THREE.Color(0x01162b),
+        sss:       new THREE.Color(0x08b8ad),
+        sunPower:  1.35,
       },
       moon: {
-        sunDir: new THREE.Vector3(-0.45, 0.24, -0.86).normalize(),
-        zenith: new THREE.Color(0x030714),
-        horiz:  new THREE.Color(0x182b4d),
-        sunCol: new THREE.Color(0xa6c8ff),
-        deep:   new THREE.Color(0x020a18),
-        sss:    new THREE.Color(0x0c4c70),
+        sunDir:    new THREE.Vector3(-0.18, 0.21, -0.96).normalize(),
+        zenith:    new THREE.Color(0x02050e),
+        horiz:     new THREE.Color(0x0e1d36),
+        sunCol:    new THREE.Color(0xb8d4ff),
+        cloudLit:  new THREE.Color(0x283f61),
+        cloudDark: new THREE.Color(0x050a14),
+        deep:      new THREE.Color(0x01050c),
+        sss:       new THREE.Color(0x073654),
+        sunPower:  0.85,
       },
     };
+
+    function makeCascadeTexture(N) {
+      const tex = new THREE.StorageTexture(N, N);
+      tex.type = THREE.HalfFloatType;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      tex.flipY = false;
+      return tex;
+    }
 
     async function main() {
       const { device } = await requestOptimalDevice();
@@ -447,28 +569,32 @@
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.08;
+      renderer.toneMappingExposure = 1.05;
       document.body.appendChild(renderer.domElement);
       await renderer.init();
 
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.15, 700);
-      camera.position.set(0, 6.2, 20);
+      const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.15, 900);
+      camera.position.set(0, 5.2, 16);
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
-      controls.maxPolarAngle = Math.PI * 0.488;
-      controls.minDistance = 4;
-      controls.maxDistance = 80;
-      controls.target.set(0, 0.5, -14);
+      controls.maxPolarAngle = Math.PI * 0.486;
+      controls.minDistance = 3.5;
+      controls.maxDistance = 85;
+      controls.target.set(0, 0.4, -14);
 
       const uSunDir    = uniform(PRESETS.sunset.sunDir.clone());
       const uZenithCol = uniform(PRESETS.sunset.zenith.clone());
       const uHorizCol  = uniform(PRESETS.sunset.horiz.clone());
       const uSunCol    = uniform(PRESETS.sunset.sunCol.clone());
+      const uCloudLit  = uniform(PRESETS.sunset.cloudLit.clone());
+      const uCloudDark = uniform(PRESETS.sunset.cloudDark.clone());
       const uDeepCol   = uniform(PRESETS.sunset.deep.clone());
       const uSssCol    = uniform(PRESETS.sunset.sss.clone());
+      const uSunPower  = uniform(PRESETS.sunset.sunPower);
       const uSimTime   = uniform(0.0);
 
+      // Atmospheric Sky Dome with volumetric FBM clouds
       const skyMat = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false });
       skyMat.colorNode = skyColorFn({
         dir_in: positionWorld.normalize(),
@@ -476,34 +602,56 @@
         zenith_col: uZenithCol,
         horiz_col: uHorizCol,
         sun_col: uSunCol,
+        cloud_lit: uCloudLit,
+        cloud_dark: uCloudDark,
       });
-      scene.add(new THREE.Mesh(new THREE.SphereGeometry(420, 48, 24), skyMat));
+      scene.add(new THREE.Mesh(new THREE.SphereGeometry(560, 48, 24), skyMat));
 
-      // ONE SINGLE Ultra-HD 512x512 Radial Clipmap Mesh (263,169 vertices, 524,288 tris, ZERO seams!)
-      const N = 512; // 512 x 512 3-IFFT wave grid (4x more points than 256x256!)
-      const V = 513; // 513 x 513 mesh vertices
+      // 3 Zero-Copy Three.js StorageTextures (rgba16float) written directly by wgnum every frame!
+      const N = 256;
+      const texCasc0 = makeCascadeTexture(N);
+      const texCasc1 = makeCascadeTexture(N);
+      const texCasc2 = makeCascadeTexture(N);
+
+      // Single Seamless Camera-Centered 513x513 Radial Clipmap (263,169 vertices, 524,288 tris)
+      const V = 513;
       const geo = new THREE.PlaneGeometry(1, 1, V - 1, V - 1);
       geo.rotateX(-Math.PI / 2);
 
-      const posAttr = new THREE.StorageBufferAttribute(new Float32Array(geo.attributes.position.array), 3);
-      const nrmAttr = new THREE.StorageBufferAttribute(new Float32Array(geo.attributes.normal.array), 3);
-      const colAttr = new THREE.StorageBufferAttribute(new Float32Array(V * V * 3), 3);
+      const posAttr  = new THREE.StorageBufferAttribute(new Float32Array(geo.attributes.position.array), 3);
+      const metaAttr = new THREE.StorageBufferAttribute(new Float32Array(V * V * 4), 4);
       geo.setAttribute("position", posAttr);
-      geo.setAttribute("normal", nrmAttr);
-      geo.setAttribute("color", colAttr);
+      geo.setAttribute("oceanMeta", metaAttr);
+
+      // Per-pixel hardware-filtered taps of ALL 3 live wgFFT cascades + 1 rotated micro-ripple tap!
+      const metaNode = attribute("oceanMeta", "vec4");
+      const restXZ = metaNode.xy;
+      const uv0 = restXZ.div(L0);
+      const uv1 = restXZ.div(L1);
+      const uv2 = restXZ.div(L2);
+      const uv3 = vec2(
+        restXZ.x.mul(0.6018150).sub(restXZ.y.mul(0.7986355)),
+        restXZ.x.mul(0.7986355).add(restXZ.y.mul(0.6018150))
+      ).div(1.75);
 
       const waterMat = new THREE.MeshBasicNodeMaterial();
       waterMat.colorNode = waterShadeFn({
         posW: positionWorld,
-        nrmW: normalWorld,
         camPos: cameraPosition,
-        physAttr: attribute("color", "vec3"),
+        meta: metaNode,
+        tap0: texture(texCasc0, uv0),
+        tap1: texture(texCasc1, uv1),
+        tap2: texture(texCasc2, uv2),
+        tap3: texture(texCasc2, uv3),
         sunDir: uSunDir,
         zenithCol: uZenithCol,
         horizCol: uHorizCol,
         sunCol: uSunCol,
+        cloudLit: uCloudLit,
+        cloudDark: uCloudDark,
         deepCol: uDeepCol,
         sssCol: uSssCol,
+        sunPower: uSunPower,
         simTime: uSimTime,
       });
 
@@ -511,26 +659,29 @@
       oceanMesh.frustumCulled = false;
       scene.add(oceanMesh);
 
+      // 1st render allocates Three.js StorageBufferAttributes + StorageTextures in shared GPU VRAM
       await renderer.renderAsync(scene, camera);
 
-      const posGpuBuf = renderer.backend.get(posAttr).buffer;
-      const nrmGpuBuf = renderer.backend.get(nrmAttr).buffer;
-      const colGpuBuf = renderer.backend.get(colAttr).buffer;
+      const posGpuBuf  = renderer.backend.get(posAttr).buffer;
+      const metaGpuBuf = renderer.backend.get(metaAttr).buffer;
+      const texView0   = renderer.backend.get(texCasc0).texture.createView();
+      const texView1   = renderer.backend.get(texCasc1).texture.createView();
+      const texView2   = renderer.backend.get(texCasc2).texture.createView();
 
-      // Compile 512x512 3-IFFT + Field Pack + Radial Clipmap Bridge
-      const pipeSpec   = device.createComputePipeline({ label: "ocean_spec_512", layout: "auto", compute: { module: device.createShaderModule({ code: TESSENDORF_3_WGSL }), entryPoint: "main" } });
-      const pipeFft1d  = await wg.getPipeline("fft", "fft_1d_c2c", "fft_1d_smem");
-      const pipeTrans  = await wg.getPipeline("fft", "fft_2d_c2c", "transpose_c2c");
-      const pipePack   = device.createComputePipeline({ label: "ocean_pack_512", layout: "auto", compute: { module: device.createShaderModule({ code: PACK_FIELD_WGSL }), entryPoint: "main" } });
-      const pipeClip   = device.createComputePipeline({ label: "ocean_clip_513", layout: "auto", compute: { module: device.createShaderModule({ code: CLIPMAP_BRIDGE_WGSL }), entryPoint: "main" } });
+      // Compile 9-Channel Batched wgFFT + Pack + Camera-Centered Clipmap Pipelines
+      const pipeSpec  = device.createComputePipeline({ label: "ocean_spec_3c", layout: "auto", compute: { module: device.createShaderModule({ code: OCEAN_3CASCADE_SPEC_WGSL }), entryPoint: "main" } });
+      const pipeFft1d = await wg.getPipeline("fft", "fft_1d_c2c", "fft_1d_smem");
+      const pipeTrans = await wg.getPipeline("fft", "fft_2d_c2c", "transpose_c2c");
+      const pipePack  = device.createComputePipeline({ label: "ocean_pack_3c", layout: "auto", compute: { module: device.createShaderModule({ code: PACK_CASCADES_WGSL }), entryPoint: "main" } });
+      const pipeClip  = device.createComputePipeline({ label: "ocean_clip_513", layout: "auto", compute: { module: device.createShaderModule({ code: CLIPMAP_BRIDGE_WGSL }), entryPoint: "main" } });
 
-      const bytes3 = 3 * N * N * 8; // 6.29 MB
-      const bufSpec  = device.createBuffer({ size: bytes3, usage: GPUBufferUsage.STORAGE });
-      const bufTmp1  = device.createBuffer({ size: bytes3, usage: GPUBufferUsage.STORAGE });
-      const bufTmp2  = device.createBuffer({ size: bytes3, usage: GPUBufferUsage.STORAGE });
-      const bufOut   = device.createBuffer({ size: bytes3, usage: GPUBufferUsage.STORAGE });
-      const bufFoam  = device.createBuffer({ size: N * N * 4, usage: GPUBufferUsage.STORAGE });
-      const bufField = device.createBuffer({ size: N * N * 16, usage: GPUBufferUsage.STORAGE });
+      const bytes9 = 9 * N * N * 8; // 4.72 MB for ALL 9 256x256 complex fields!
+      const bufSpec = device.createBuffer({ size: bytes9, usage: GPUBufferUsage.STORAGE });
+      const bufTmp1 = device.createBuffer({ size: bytes9, usage: GPUBufferUsage.STORAGE });
+      const bufTmp2 = device.createBuffer({ size: bytes9, usage: GPUBufferUsage.STORAGE });
+      const bufOut  = device.createBuffer({ size: bytes9, usage: GPUBufferUsage.STORAGE });
+      const bufFoam = device.createBuffer({ size: 3 * N * N * 4, usage: GPUBufferUsage.STORAGE });
+      const bufDisp = device.createBuffer({ size: 3 * N * N * 16, usage: GPUBufferUsage.STORAGE });
 
       const uSpec   = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const uFftInv = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -538,16 +689,16 @@
       const uPack   = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const uClip   = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
-      // Batched 3-channel 512x512 2D IFFT uniforms (log2(512) = 9, batch = 3*512 = 1536!)
+      // Batched 9-channel 256x256 2D Inverse FFT (unnormalized scale=1.0 -> exact physical meters & slopes!)
       {
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
-        dv.setUint32(0, N, true); dv.setUint32(4, 9, true); dv.setUint32(8, 3 * N, true);
-        dv.setFloat32(16, 1.0, true); dv.setFloat32(20, 1.0 / N, true);
+        dv.setUint32(0, N, true); dv.setUint32(4, 8, true); dv.setUint32(8, 9 * N, true);
+        dv.setFloat32(16, 1.0, true); dv.setFloat32(20, 1.0, true);
         device.queue.writeBuffer(uFftInv, 0, ab);
       }
       {
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
-        dv.setUint32(0, N, true); dv.setUint32(4, N, true); dv.setUint32(8, 3, true);
+        dv.setUint32(0, N, true); dv.setUint32(4, N, true); dv.setUint32(8, 9, true);
         device.queue.writeBuffer(uTr, 0, ab);
       }
 
@@ -562,21 +713,23 @@
           { binding: 0, resource: { buffer: uPack } },
           { binding: 1, resource: { buffer: bufOut } },
           { binding: 2, resource: { buffer: bufFoam } },
-          { binding: 3, resource: { buffer: bufField } },
+          { binding: 3, resource: { buffer: bufDisp } },
+          { binding: 4, resource: texView0 },
+          { binding: 5, resource: texView1 },
+          { binding: 6, resource: texView2 },
         ],
       });
       const bgClip = device.createBindGroup({
         layout: pipeClip.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: uClip } },
-          { binding: 1, resource: { buffer: bufField } },
+          { binding: 1, resource: { buffer: bufDisp } },
           { binding: 2, resource: { buffer: posGpuBuf } },
-          { binding: 3, resource: { buffer: nrmGpuBuf } },
-          { binding: 4, resource: { buffer: colGpuBuf } },
+          { binding: 3, resource: { buffer: metaGpuBuf } },
         ],
       });
 
-      let windSpeed = 20.0;
+      let windSpeed = 18.0;
       let chopScale = 1.35;
       const windEl = document.getElementById("wind");
       const chopEl = document.getElementById("chop");
@@ -589,13 +742,16 @@
         uZenithCol.value.copy(p.zenith);
         uHorizCol.value.copy(p.horiz);
         uSunCol.value.copy(p.sunCol);
+        uCloudLit.value.copy(p.cloudLit);
+        uCloudDark.value.copy(p.cloudDark);
         uDeepCol.value.copy(p.deep);
         uSssCol.value.copy(p.sss);
-        ["sunset", "tropical", "moon"].forEach((k) => document.getElementById(`p-${k}`).classList.toggle("active", k === key));
+        uSunPower.value = p.sunPower;
+        ["sunset", "pacific", "moon"].forEach((k) => document.getElementById(`p-${k}`).classList.toggle("active", k === key));
       };
-      document.getElementById("p-sunset").onclick   = () => applyPreset("sunset");
-      document.getElementById("p-tropical").onclick = () => applyPreset("tropical");
-      document.getElementById("p-moon").onclick     = () => applyPreset("moon");
+      document.getElementById("p-sunset").onclick  = () => applyPreset("sunset");
+      document.getElementById("p-pacific").onclick = () => applyPreset("pacific");
+      document.getElementById("p-moon").onclick    = () => applyPreset("moon");
 
       window.addEventListener("resize", () => {
         camera.aspect = window.innerWidth / window.innerHeight;
@@ -606,58 +762,55 @@
       const specAb = new ArrayBuffer(32), specDv = new DataView(specAb);
       const packAb = new ArrayBuffer(32), packDv = new DataView(packAb);
       const clipAb = new ArrayBuffer(32), clipDv = new DataView(clipAb);
+      const viewDir = new THREE.Vector3();
       let simTime = 0, frames = 0, tLast = performance.now();
 
       function animate() {
         requestAnimationFrame(animate);
-        simTime += 0.024;
+        simTime += 0.018;
         uSimTime.value = simTime;
         controls.update();
 
         specDv.setUint32(0, N, true);
         specDv.setFloat32(16, simTime, true);
         specDv.setFloat32(20, windSpeed, true);
-        specDv.setFloat32(24, 0.45, true);
-        specDv.setFloat32(28, 120.0, true);
+        specDv.setFloat32(24, 0.42, true);
         device.queue.writeBuffer(uSpec, 0, specAb);
 
         packDv.setUint32(0, N, true);
-        packDv.setFloat32(16, 56.0, true);       // primary tile period (56 m)
-        packDv.setFloat32(20, 128.0, true);      // 4x N=256 scale for 512x512 1/N^2 norm!
-        packDv.setFloat32(24, chopScale, true);
-        packDv.setFloat32(28, 0.978, true);      // persistent whitecap foam decay
+        packDv.setFloat32(16, chopScale, true);
+        packDv.setFloat32(20, 0.982, true); // persistent foam trail decay
         device.queue.writeBuffer(uPack, 0, packAb);
 
-        // Snap clipmap origin softly to camera XZ so ultra-HD 5 cm detail follows you anywhere!
-        const cx = Math.round(controls.target.x * 2.0) * 0.5;
-        const cz = Math.round(controls.target.z * 2.0) * 0.5;
+        // Anchor the ultra-HD ~4.7 cm/vert zone right in front of the camera!
+        camera.getWorldDirection(viewDir);
+        const fx = Math.round((camera.position.x + viewDir.x * 10.0) * 2.0) * 0.5;
+        const fz = Math.round((camera.position.z + viewDir.z * 10.0) * 2.0) * 0.5;
         clipDv.setUint32(0, N, true);
         clipDv.setUint32(4, V, true);
-        clipDv.setFloat32(16, 56.0, true);       // cascade 1 period
-        clipDv.setFloat32(20, 16.5, true);       // cascade 2 rotated period (zero tiling!)
-        clipDv.setFloat32(24, cx, true);
-        clipDv.setFloat32(28, cz, true);
+        clipDv.setFloat32(16, fx, true);
+        clipDv.setFloat32(20, fz, true);
         device.queue.writeBuffer(uClip, 0, clipAb);
 
-        // 1. Batched 512x512 3-IFFT + Jacobian Foam + Seamless 513x513 Radial Clipmap!
+        // 1. Batched 9x 256x256 wgFFT + StorageTexture Pack + 263k-vert Clipmap!
         const enc = device.createCommandEncoder();
         let p = enc.beginComputePass();
-        p.setPipeline(pipeSpec); p.setBindGroup(0, bgSpec); p.dispatchWorkgroups(N / 16, N / 16); p.end();
+        p.setPipeline(pipeSpec); p.setBindGroup(0, bgSpec); p.dispatchWorkgroups(N / 16, N / 16, 3); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipeFft1d); p.setBindGroup(0, bgFftRow); p.dispatchWorkgroups(3 * N); p.end();
+        p.setPipeline(pipeFft1d); p.setBindGroup(0, bgFftRow); p.dispatchWorkgroups(9 * N); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipeTrans); p.setBindGroup(0, bgTr1); p.dispatchWorkgroups(N / 32, N / 32, 3); p.end();
+        p.setPipeline(pipeTrans); p.setBindGroup(0, bgTr1); p.dispatchWorkgroups(N / 32, N / 32, 9); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipeFft1d); p.setBindGroup(0, bgFftCol); p.dispatchWorkgroups(3 * N); p.end();
+        p.setPipeline(pipeFft1d); p.setBindGroup(0, bgFftCol); p.dispatchWorkgroups(9 * N); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipeTrans); p.setBindGroup(0, bgTr2); p.dispatchWorkgroups(N / 32, N / 32, 3); p.end();
+        p.setPipeline(pipeTrans); p.setBindGroup(0, bgTr2); p.dispatchWorkgroups(N / 32, N / 32, 9); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipePack); p.setBindGroup(0, bgPack); p.dispatchWorkgroups(N / 16, N / 16); p.end();
+        p.setPipeline(pipePack); p.setBindGroup(0, bgPack); p.dispatchWorkgroups(N / 16, N / 16, 3); p.end();
 
         p = enc.beginComputePass();
         p.setPipeline(pipeClip); p.setBindGroup(0, bgClip); p.dispatchWorkgroups(Math.ceil(V / 16), Math.ceil(V / 16)); p.end();
@@ -669,7 +822,7 @@
         const now = performance.now();
         if (now - tLast >= 500) {
           const fps = (frames * 1000) / (now - tLast);
-          stat.textContent = `512×512 3-IFFT + 263k-vert Radial Clipmap (~5 cm/vert) · ${fps.toFixed(1)} FPS`;
+          stat.textContent = `9× 256² wgFFT · 3× StorageTexture (per-pixel!) · 263k verts · ${fps.toFixed(1)} FPS`;
           frames = 0; tLast = now;
         }
       }
