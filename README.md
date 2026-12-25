@@ -1,6 +1,8 @@
-# `wgnum` — WebGPU Numerics: The Missing CUDA Math Toolkit for Every GPU (`wgBLAS` · `wgSOLVER` · `wgSPARSE` · `wgFFT` · `wgThrust` · `df64`)
+# `wgnum` — WebGPU Numerics: The Complete 10-Pillar CUDA Math Toolkit for Every GPU
 
-> **Zero-dependency, cross-vendor, pure-WGSL GPU linear algebra, spectral FFT & parallel primitives** — verified head-to-head on identical silicon (**RTX 2070**) against real NVIDIA `libcublas.so`, `libcusolver.so`, `libcusparse.so`, and `libcufft.so`, and validated across **both** Google Chrome **Tint** (DX12) and Rust **`wgpu` / `naga`** (Vulkan / Metal / DX12).
+> **`wgBLAS` · `wgSOLVER` · `wgSPARSE` · `wgFFT` · `wgThrust` · `wgRAND` · `wgTENSOR` · `wgDNN` · `wgGRAPH` · `wgSPATIAL` · `df64`**
+>
+> **Zero-dependency, cross-vendor, pure-WGSL GPU computing toolkit (67 shaders)** — verified head-to-head on identical silicon (**RTX 2070**) against real NVIDIA `libcublas.so`, `libcusolver.so`, `libcusparse.so`, `libcufft.so`, `libcurand.so`, and **`cuDNN 9.10`**, and statically validated across **both** Chrome/Edge **Dawn/Tint** (DX12) and Rust **`wgpu` / `naga`** (Vulkan / Metal / DX12).
 
 Built by `@suzuenhasa`.
 
@@ -8,16 +10,18 @@ Built by `@suzuenhasa`.
 - **[Getting Started (`docs/GETTING_STARTED.md`)](docs/GETTING_STARTED.md)** — Runnable Browser JS/TS & Native Rust `wgpu` examples, NumPy/SciPy/CUDA cheat-sheet, and the 5 WebGPU gotchas.
 - **[Thinking in GPU (`docs/THINKING_IN_GPU.md`)](docs/THINKING_IN_GPU.md)** — **For scientists coming from CPU code (Python / SciPy / R / Fortran):** the 6 concrete transformations (AoS→SoA batching, Casorati SVD video stacking, selective `df64`, `SELL-32` & deadlock-free DAG level-sets, Top-$K$ subspace PCA, and VRAM residency) that turn sequential science loops into 50×–3,000× GPU speedups!
 - **[Three.js WebGPU Integration (`docs/THREEJS_INTEGRATION.md`)](docs/THREEJS_INTEGRATION.md)** — Shared `GPUDevice`, zero-copy VRAM interop, `vec3` 16-byte padding traps, and large-world precision rules for 3D scientific viewers.
-- **[Complete API & 52-Shader Reference (`docs/API_REFERENCE.md`)](docs/API_REFERENCE.md)** — Every JS SDK encoder, Rust host helper, and `.wgsl` shader catalog entry.
-- **[Standalone Runnable Examples (`examples/`)](examples/index.html)** — 5 minimal copy-pasteable HTML+JS examples (run via `bun run web/server.ts` → `http://localhost:8787/examples/`).
+- **[Complete API & 67-Shader Reference (`docs/API_REFERENCE.md`)](docs/API_REFERENCE.md)** — Every JS SDK encoder, Rust host helper, and `.wgsl` shader catalog entry across all 10 CUDA-equivalent pillars.
+- **[Standalone Runnable Examples (`examples/`)](examples/index.html)** — 5 minimal copy-pasteable HTML+JS examples including the 100% physical 8-wavelength spectral ocean (`bun run web/server.ts` → `http://localhost:8787/examples/`).
+- **[M7–M10 Complete CUDA Kit Arena (`web/m7_m10.html`)](web/m7_m10.html)** — Live verification & RTX 2070 head-to-head benchmark suite for `wgRAND`, `wgTENSOR`, `wgDNN`, `wgGRAPH`, and `wgSPATIAL` (`http://localhost:8787/m7_m10.html`).
 
 ---
 
-## Headline Results — Chrome WebGPU vs. Real NVIDIA CUDA (Exact Same RTX 2070!)
+## Headline Results — WebGPU vs. Real NVIDIA CUDA / cuRAND / cuDNN 9 (Exact Same RTX 2070!)
 
-All WebGPU timings report **sustained median** hardware **`timestamp-query`** latency in Chrome (Dawn/DX12) alongside p95/min in `benchmarks/webgpu_rtx2070_m*.json`; all CUDA baselines are measured via CUDA Events against real `libcublas.so`, `libcusolver.so`, `libcusparse.so`, and `libcufft.so` (`benchmarks/cuda_oracle/`) on the exact same GPU. Every kernel is verified against independent FP64 ground truth.
+All WebGPU timings report **sustained median** hardware **`timestamp-query`** latency in Dawn/DX12 (`benchmarks/webgpu_rtx2070_m*.json`); all CUDA baselines are measured via CUDA Events on the exact same RTX 2070 against real `libcublas.so`, `libcusolver.so`, `libcusparse.so`, `libcufft.so`, `libcurand.so`, and PyTorch 2.10 **`cuDNN 9.10`** (`benchmarks/cuda_oracle/`). Every kernel is verified against independent FP64 / bit-exact ground truth.
 
-| Pillar | Kernel | Problem Size | Real NVIDIA CUDA (`RTX 2070`) | Pure-WGSL Chrome WebGPU (Median) | **% of CUDA / Speedup** | Verified Error (vs FP64) |
+### Milestones 0–6: Linear Algebra, Dense/Sparse Solvers, Spectral FFT & Parallel Primitives
+| Pillar | Kernel | Problem Size | Real NVIDIA CUDA (`RTX 2070`) | Pure-WGSL WebGPU (Median) | **% of CUDA / Speedup** | Verified Error (vs FP64) |
 |---|---|---|---:|---:|---:|---|
 | **`wgSOLVER`** | **Batched SVD (`gesvdjBatched`)** | `10,000 × 16×16` | `466 kMat/s` (`21.46 ms`) | **`2,501 kMat/s`** (`4.00 ms`, p95 `4.46 ms`) | **🏆 `536.7%` (5.37×)** | `recon = 3.7e-6`, `orthoU = 7.3e-7` |
 | **`wgSOLVER`** | **Batched Cholesky (`potrfBatched`)** | `100,000 × 16×16` | `25,617 kMat/s` (`3.90 ms`) | **`72,661 kMat/s`** (`1.38 ms`, p95 `1.64 ms`) | **🏆 `283.6%` (2.84×)** | `err = 1.4e-7`, `0` fails |
@@ -40,16 +44,41 @@ All WebGPU timings report **sustained median** hardware **`timestamp-query`** la
 | **`wgThrust`** | **Deadlock-Free `Radix Sort KV` / `Scan`** | `4.19M` KV / `16M` u32 | Target `100–300 Mpairs/s` | **`168.9 Mpairs/s`** / **`188.3 GB/s`** | **Zero spin-waits** | **Bit-exact** |
 | **`wgSOLVER`** | **Dense Blocked `potrf` / `getrf` / `geqrf`** | `2048×2048` | `cuSOLVER` | `20.8` / `113.6` / `171.0 ms` | Full Trinity | `5.8e-8` / `4.3e-6` / `1.1e-7` |
 
+### Milestones 7–10: `wgRAND` (`cuRAND`), `wgTENSOR` (`cuTENSOR`), `wgDNN` (`cuDNN 9`), `wgGRAPH` (`cuGraph`) & `wgSPATIAL` (`cuSpatial` / LBVH)
+| Pillar | Kernel | Problem Size | Real NVIDIA CUDA / cuDNN 9 (`RTX 2070`) | Pure-WGSL WebGPU (Median) | **% of CUDA / Speedup** | Verified Accuracy (`22/22 PASS`) |
+|---|---|---|---:|---:|---:|---|
+| **`wgRAND`** | **`Philox4x32-10` Bit-Exact Oracle** | `16 u32` words | NVIDIA `curand_philox4x32_x.h` | **`0 bit diffs`** | **🏆 `100% BIT-EXACT`** | Exact match to NVIDIA cuRAND |
+| **`wgRAND`** | **`Philox4x32` Box-Muller Normal** | `64M f32` (`256 MB`) | `2.947 ms` (`91.1 GB/s`, `cuRAND`) | **`0.860 ms`** (`312.1 GB/s`) | **🏆 `342.6%` (3.43×)** | `μ = -0.0008`, `σ = 1.0001` |
+| **`wgRAND`** | **`Philox4x32` Uniform `(0, 1]`** | `64M f32` (`256 MB`) | `2.536 ms` (`105.8 GB/s`, `cuRAND`) | **`1.044 ms`** (`257.0 GB/s`) | **🏆 `242.8%` (2.43×)** | `μ = 0.4999`, `σ² = 0.0833` |
+| **`wgRAND`** | **`Sobol32` QMC + Owen Scramble** | `256K × 64D` (`16M f32`) | `0.672 ms` (`99.9 GB/s`, `cuRAND`) | **`1.020 ms`** (`65.8 GB/s`) | **`65.9%`** | 8D QMC err = **`3.86e-5`** |
+| **`wgRAND`** | **`Philox4x32` Poisson($\lambda=8$)** | `16M u32` (`64 MB`) | `2.505 ms` (`26.8 GB/s`, `cuRAND`) | **`4.559 ms`** (`14.7 GB/s`) | **`55.0%`** | `μ = 8.001`, `σ² = 8.008` |
+| **`wgTENSOR`** | **4D Permute `NCHW → NHWC` (SMEM)** | `64⁴` (`16.8M f32`) | `1.759 ms` (`76.3 GB/s`, CUDA) | **`0.340 ms`** (`394.7 GB/s`) | **🏆 `517.3%` (5.17×)** | **`maxErr = 0`** |
+| **`wgTENSOR`** | **4D `einsum("ijkl,klmn->ijmn")`** | `16×16×32×32` | `0.306 ms` (`0.44 TF`, cuBLAS) | **`0.115 ms`** (`1.17 TFLOPS`) | **🏆 `267.1%` (2.67×)** | **`relL2 = 0.00e+0`** |
+| **`wgTENSOR`** | **4D Mode Reduce (`df64` TwoSum)** | `64⁴ → 64²` (`16.8M`) | `0.508 ms` (`132.2 GB/s`, CUDA) | **`0.480 ms`** (`139.9 GB/s`) | **🏆 `105.8%`** | $\kappa=5\times 10^5$ cancel err **`5.69e-11`** |
+| **`wgTENSOR`** | **Batched `einsum("bhqd,bhkd->bhqk")`** | `96×256×256×64` | `0.447 ms` (`1.80 TF`, cuBLAS) | **`0.662 ms`** (`1.22 TFLOPS`) | **`67.5%`** | `relL2 = 1.48e-7` |
+| **`wgDNN`** | **MaxPool2D `2×2` (+ Argmax)** | `16×64 @ 56×56` | `0.269 ms` (`59.8 GB/s`, `cuDNN 9`) | **`0.060 ms`** (`267.7 GB/s`) | **🏆 `447.8%` (4.48×)** | **`maxErr = 0`** |
+| **`wgDNN`** | **LayerNorm / LLaMA RMSNorm** | `4096 × 1024` | `0.347 ms` (`96.8 GB/s`, PyTorch) | **`0.129 ms`** (`261.0 GB/s`) | **🏆 `269.6%` (2.70×)** | `maxErr = 9.36e-8` |
+| **`wgDNN`** | **DepthwiseConv2D `3×3` (SMEM Halo)** | `16×128 @ 56×56` | `0.853 ms` (`60.2 GB/s`, `cuDNN 9`) | **`0.455 ms`** (`113.0 GB/s`) | **🏆 `187.7%` (1.88×)** | `maxErr = 2.08e-7` |
+| **`wgDNN`** | **Conv2D `3×3` + Bias + ReLU (ResNet)** | `8×64→128 @ 56×56` | `1.718 ms` (`2.15 TF`, `cuDNN 9`) | **`1.345 ms`** (`2.75 TFLOPS`) | **🏆 `127.7%`** | `relL2 = 5.97e-7` |
+| **`wgDNN`** | **Online Safe Softmax** | `4096 × 1024` | `0.095 ms` (`351.4 GB/s`, `cuDNN 9`) | **`0.144 ms`** (`232.2 GB/s`) | **`66.1%`** | `maxErr = 4.42e-10` |
+| **`wgDNN`** | **FlashAttention-2 (Causal, $O(N)$ VRAM)** | `4×8×1024×64` | `4.621 ms` (`0.93 TF`, PyTorch SDPA) | **`11.13 ms`** (`0.39 TFLOPS`) | **`41.5%`** | `relL2 = 1.86e-8` |
+| **`wgGRAPH`** | **Frontier BFS (16 levels, 0 sync)** | `262K V / 1.8M E` | `5.123 ms` (`0.35 GTEPS`, host-sync) | **`0.483 ms`** (`3.75 GTEPS`) | **🏆 `10.6×`** | **`0` mismatches / 262,144 V** |
+| **`wgGRAPH`** | **PageRank (30 iterations)** | `262K V / 1.8M E` | `1.771 ms` (`30.7 GE/s`, `cuSPARSE`) | **`3.018 ms`** (`18.0 GE/s`) | **`58.7%`** | `Σrank = 1.0000` |
+| **`wgGRAPH`** | **Shiloach-Vishkin CC + Triangles + Jaccard** | `4K V / 4 comps` | Exact CSR graph analytics | **`0.077 ms`** | — | **4/4 comps, 4096/4096 tris** |
+| **`wgSPATIAL`** | **Point-in-Polygon (64-Vertex)** | `1,048,576 pts` | `0.557 ms` (`1,884 Mpts/s`, CUDA) | **`0.360 ms`** (`2,915 Mpts/s`) | **🏆 `154.7%` (1.55×)** | **`0` diffs** (+ Haversine `2.8 m` err) |
+| **`wgSPATIAL`** | **GPU Morton + Radix + Karras LBVH** | `65,536` 3D pts | Full GPU BVH rebuild | **`0.706 ms`** (`92.8 Mpts/s`) | **Zero locks** | Full GPU hierarchy built |
+| **`wgSPATIAL`** | **Exact LBVH `k=8` k-NN Traversal** | `65K × 65K` 3D | Priority-order BVH query | **`1.832 ms`** (`35.8 Mq/s`) | — | **`100.0%` Exact Recall** |
+
 ---
 
 ## Core Engineering Guarantees
 
 1. **100% Deadlock-Free Across Every GPU Vendor (NVIDIA, AMD, Intel & Apple Silicon Metal):**
-   WebGPU does not guarantee forward progress across workgroups. Every primitive avoids cross-workgroup spin-waits — using **3-pass Reduce-Then-Scan**, **Topological DAG Level-Sets** (`SpSV` / `IC(0)`), and **Ping-Pong Jones-Plassmann Graph Coloring** (`csrcolor`).
+   WebGPU does not guarantee forward progress across workgroups. Every primitive avoids cross-workgroup spin-waits — using **3-pass Reduce-Then-Scan**, **Topological DAG Level-Sets** (`SpSV` / `IC(0)`), **Ping-Pong Jones-Plassmann Graph Coloring** (`csrcolor`), and **Wavefront Bottom-Up LBVH AABB Refit** (`lbvh_refit_wave`).
 2. **Automatic Compiler-Safe `df64` (~14.4 Decimal Digits, ZERO `f64` Hardware):**
    Runtime-uniform anti-reassociation guards + **automatic cached startup FMA-canary** inside `createWgNum()` (`detectDf64Capabilities()`). On true-FMA hardware (RTX/RDNA/Metal) it uses the single-rounding FMA fast path; on unfused-FMA backends (such as Chromium SwiftShader) the SDK **automatically switches to Veltkamp Dekker splitting**, maintaining `~1e-15` accuracy with zero caller configuration.
 3. **Single Pure-WGSL Source of Truth (`shaders/`):**
-   All **52 `.wgsl` shader files** (`1` shared `df64.wgsl` library + `51` compute & render modules) are shared verbatim between the zero-dependency **Browser TypeScript/JS SDK (`sdk/`)** and the **Native Rust `wgpu` crate (`rust/`)**, validated via both Dawn/Tint and Rust `naga`.
+   All **67 `.wgsl` shader files** (`1` shared `df64.wgsl` library + `66` compute & render modules) are shared verbatim between the zero-dependency **Browser TypeScript/JS SDK (`sdk/`)** and the **Native Rust `wgpu` crate (`rust/`)**, statically validated via both Chrome/Edge Dawn/Tint and Rust `naga`.
 
 ---
 
@@ -75,7 +104,7 @@ Includes **8 live interactive Before-vs-After GPU showcases**:
 # TypeScript/JS SDK manifest + math helpers + auto df64 FMA-canary fallback tests
 cd sdk && bun test
 
-# Native Rust crate — parses & validates ALL 52 WGSL shader files with `naga`!
+# Native Rust crate — parses & validates ALL 67 WGSL shader files with `naga`!
 cd rust && cargo test
 ```
 
@@ -119,24 +148,33 @@ let sched = analyze_level_sets(rows, &l_row_ptr, &l_col_idx);
 ```text
 ├── README.md
 ├── THE_WEBGPU_JOURNEY.md          # Complete architecture & live RTX 2070 scoreboard
-├── docs/                          # User guides, GPU mental models & CUDA parity specs
+├── docs/                          # User guides, GPU mental models & 10-pillar CUDA parity specs
 │   ├── GETTING_STARTED.md         # Zero-to-working Browser JS/TS & Rust wgpu guide
 │   ├── THINKING_IN_GPU.md         # Scientist's guide: transforming CPU loops for GPUs
 │   ├── THREEJS_INTEGRATION.md     # Shared GPUDevice & zero-copy Three.js WebGPU guide
-│   ├── API_REFERENCE.md           # Full SDK, Rust & 52-shader lookup reference
+│   ├── API_REFERENCE.md           # Full SDK, Rust & 67-shader lookup reference
+│   ├── WGBLAS_SHARED_CORE_SPEC.md
 │   ├── WGSOLVER_PARITY_SPEC.md
 │   ├── WGSPARSE_PARITY_SPEC.md
-│   └── WGBLAS_SHARED_CORE_SPEC.md
-├── shaders/                       # Single source of truth: 52 pure-WGSL shaders
+│   ├── WGRAND_PARITY_SPEC.md
+│   ├── WGTENSOR_PARITY_SPEC.md
+│   ├── WGDNN_PARITY_SPEC.md
+│   └── WGGRAPH_SPATIAL_PARITY_SPEC.md
+├── shaders/                       # Single source of truth: 67 pure-WGSL shaders
 │   ├── core/                      # df64, canary, stream_copy, exclusive_scan, radix_sort
 │   ├── blas/                      # sgemm (v0/v2/nt), df64_gemm, ssyrk, strsm, level1
 │   ├── solver/                    # polar3x3, potrf/syevj/gesvdj batched, potrf/getrf/geqrf, syevdx/gesvdr subspace
 │   ├── sparse/                    # csr, sell32, bsr3x3, spmm, sddmm, gtsv2, spsv, ic0, csrcolor, pcg, bicgstab
 │   ├── fft/                       # fft_1d_c2c (Radix-2/4), fft_1d_r2c_c2r, fft_2d_c2c (Four-Step), fft_1d_df64
+│   ├── rand/                      # philox4x32 (bit-exact cuRAND), sobol32_qmc (Joe-Kuo + Owen scramble)
+│   ├── tensor/                    # tensor_permute, tensor_permute_2d, elementwise, reduce (df64), batched_sgemm
+│   ├── dnn/                       # conv2d_im2col, norm_softmax, pool2d, activation, flash_attention
+│   ├── graph/                     # graph_traverse (BFS, SSSP, PageRank, Shiloach-Vishkin CC, Triangles/Jaccard)
+│   ├── spatial/                   # lbvh_knn (Morton 3D, Karras LBVH, Wavefront Refit, k-NN, Radius), geo_ops (PIP, Haversine)
 │   └── demos/                     # svd_video_denoiser, fft_spectral_lab, hair_gtsv2, fluid_sparse, orbital_fit, softbody
 ├── sdk/                           # Zero-dependency Browser/Bun ESM + TypeScript SDK + tests
-├── rust/                          # Native Rust crate sharing ../shaders + naga WGSL validator tests
-├── examples/                      # 5 minimal runnable standalone HTML+JS examples (incl. Three.js WebGPU!)
-├── web/                           # Zero-dependency Bun interactive 8-showcase benchmark & demo arena
-└── benchmarks/                    # Real RTX 2070 CUDA oracle (28 baselines) + verified WebGPU M0–M6 JSONs
+├── rust/                          # Native Rust crate sharing ../shaders + naga 67-shader validator tests
+├── examples/                      # 5 minimal runnable standalone HTML+JS examples (incl. 8-wavelength physical ocean!)
+├── web/                           # Zero-dependency Bun interactive M0–M6 & M7–M10 benchmark & demo arenas
+└── benchmarks/                    # Real RTX 2070 CUDA + cuDNN 9 oracles (45 baselines) + verified WebGPU M0–M10 JSONs
 ```

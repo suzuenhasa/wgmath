@@ -10,6 +10,8 @@ const SHADERS_DIR = resolve(ROOT, "shaders");
 const SDK_DIR = resolve(ROOT, "sdk");
 const EXAMPLES_DIR = resolve(ROOT, "examples");
 const ORACLE_JSON = resolve(ROOT, "benchmarks/cuda_oracle/rtx2070_oracle.json");
+const ORACLE_M6_JSON = resolve(ROOT, "benchmarks/cuda_oracle/rtx2070_oracle_m6.json");
+const ORACLE_M7_M10_JSON = resolve(ROOT, "benchmarks/cuda_oracle/rtx2070_oracle_m7_m10.json");
 
 const PORT = Number(process.env.PORT ?? 8787);
 
@@ -47,6 +49,10 @@ const server = Bun.serve({
       filePath = resolve(WEB_DIR, "index.html");
     } else if (pathname === "/oracle.json") {
       filePath = ORACLE_JSON;
+    } else if (pathname === "/oracle_m6.json") {
+      filePath = ORACLE_M6_JSON;
+    } else if (pathname === "/oracle_m7_m10.json") {
+      filePath = ORACLE_M7_M10_JSON;
     } else if (pathname === "/examples" || pathname === "/examples/") {
       filePath = resolve(EXAMPLES_DIR, "index.html");
     } else if (pathname.startsWith("/examples/")) {

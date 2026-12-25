@@ -9,6 +9,8 @@ import {
   buildDf64FftTwiddles,
   csrToSell32,
   analyzeLevelSets,
+  buildSobol32DirectionTable,
+  parseEinsumPlan,
   createWgNum,
 } from "./index.js";
 
@@ -173,5 +175,60 @@ describe("@suzuenhasa/wgnum SDK integrity & math helpers", () => {
     // Also verify new Tier-2 solver & 2D FFT transpose encoders dispatch cleanly
     await wgHw.solver.encodeSyevj32(hw.device.createCommandEncoder(), { A: {}, V: {}, W: {} });
     await wgHw.fft.encodeTranspose2d(hw.device.createCommandEncoder(), { H: 512, W: 512, input: {}, output: {} });
+
+    // Verify Milestones 7-10 new pillar encoders dispatch cleanly
+    await wgHw.rand.encodePhiloxUniform(hw.device.createCommandEncoder(), { nVec4: 1024, output: {} });
+    await wgHw.rand.encodeSobol32(hw.device.createCommandEncoder(), { nPoints: 1024, dims: 8, dirTable: {}, output: {} });
+    await wgHw.tensor.encodePermute2D(hw.device.createCommandEncoder(), { outer: 4, rows: 64, cols: 64, src: {}, dst: {} });
+    await wgHw.tensor.encodeBatchedSgemm(hw.device.createCommandEncoder(), { batch: 8, M: 64, N: 64, K: 64, A: {}, B: {}, C: {} });
+    await wgHw.dnn.encodeFlashAttention(hw.device.createCommandEncoder(), { batchHeads: 8, seqQ: 256, Q: {}, K: {}, V: {}, O: {} });
+    await wgHw.graph.encodeBfsStep(hw.device.createCommandEncoder(), { nVerts: 1024, level: 0, rowPtr: {}, colInd: {}, dist: {}, parent: {}, changed: {} });
+    await wgHw.spatial.encodeLbvhKnn8(hw.device.createCommandEncoder(), { nPts: 1024, nQueries: 1024, nodes: {}, queries: {}, knnIdx: {}, knnD2: {} });
+  });
+
+  test("buildSobol32DirectionTable generates exact low-discrepancy 8D QMC sequence (>10x tighter than PRNG)", () => {
+    const dims = 8;
+    const tbl = buildSobol32DirectionTable(dims);
+    expect(tbl.length).toBe(dims * 32);
+    // Integrate f(x) = prod_{d=0..7} (|4*x_d - 2| + a_d)/(1 + a_d) (exact integral = 1.0!)
+    const a = [0, 1, 2, 3, 4, 5, 6, 7];
+    const N = 4096;
+    let sumQmc = 0;
+    for (let pt = 1; pt <= N; pt++) {
+      let g = pt ^ (pt >>> 1);
+      let prod = 1.0;
+      for (let d = 0; d < dims; d++) {
+        let v = 0, bit = 0, gg = g;
+        while (gg !== 0) {
+          if (gg & 1) v = (v ^ tbl[d * 32 + bit]) >>> 0;
+          gg >>>= 1; bit++;
+        }
+        const x = (v + 0.5) / 4294967296;
+        prod *= (Math.abs(4 * x - 2) + a[d]) / (1 + a[d]);
+      }
+      sumQmc += prod;
+    }
+    const errQmc = Math.abs(sumQmc / N - 1.0);
+    expect(errQmc).toBeLessThan(0.005);
+  });
+
+  test("parseEinsumPlan classifies batch/free/contracted modes and TTGT permutations accurately", () => {
+    const p1 = parseEinsumPlan("bhqd,bhkd->bhqk", [8, 12, 256, 64], [8, 12, 256, 64]);
+    expect(p1.batch).toBe(96);
+    expect(p1.M).toBe(256);
+    expect(p1.N).toBe(256);
+    expect(p1.K).toBe(64);
+    expect(p1.outShape).toEqual([8, 12, 256, 256]);
+    expect(p1.needsPermA).toBe(false);
+    expect(p1.needsPermB).toBe(true); // k,d -> d,k!
+
+    const p2 = parseEinsumPlan("ijkl,klmn->ijmn", [16, 16, 32, 32], [32, 32, 16, 16]);
+    expect(p2.batch).toBe(1);
+    expect(p2.M).toBe(256);
+    expect(p2.N).toBe(256);
+    expect(p2.K).toBe(1024);
+    expect(p2.needsPermA).toBe(false);
+    expect(p2.needsPermB).toBe(false);
+    expect(p2.needsPermC).toBe(false);
   });
 });

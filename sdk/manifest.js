@@ -1,5 +1,5 @@
 // ============================================================================
-// @suzuenhasa/wgnum — Canonical WGSL Shader Manifest (52 Verified .wgsl Files)
+// @suzuenhasa/wgnum — Canonical WGSL Shader Manifest (Complete 10-Pillar CUDA Kit)
 // Single source of truth shared between Browser TS/JS SDK and Rust `wgpu` crate!
 // ============================================================================
 
@@ -54,6 +54,31 @@ export const SHADER_MANIFEST = {
     fft_1d_r2c_c2r:   { path: "fft/fft_1d_r2c_c2r.wgsl",    entryPoints: ["fft_r2c_1d", "fft_c2r_1d"] },
     fft_2d_c2c:       { path: "fft/fft_2d_c2c.wgsl",        entryPoints: ["transpose_c2c", "transpose_twiddle_c2c"] },
     fft_1d_df64:      { path: "fft/fft_1d_df64.wgsl",       entryPoints: ["main"], prepend: ["core/df64.wgsl"] },
+  },
+  rand: {
+    philox4x32:       { path: "rand/philox4x32.wgsl",       entryPoints: ["philox_u32", "philox_uniform", "philox_uniform_df64", "philox_normal", "philox_lognormal", "philox_poisson", "philox_gamma_exp"] },
+    sobol32_qmc:      { path: "rand/sobol32_qmc.wgsl",      entryPoints: ["main"] },
+  },
+  tensor: {
+    permute_nd:       { path: "tensor/tensor_permute.wgsl",     entryPoints: ["main"] },
+    permute_tile_2d:  { path: "tensor/tensor_permute_2d.wgsl",  entryPoints: ["main"] },
+    elementwise:      { path: "tensor/tensor_elementwise.wgsl", entryPoints: ["main"] },
+    reduce:           { path: "tensor/tensor_reduce.wgsl",      entryPoints: ["reduce_contig", "reduce_strided_nd"], prepend: ["core/df64.wgsl"] },
+    batched_sgemm:    { path: "tensor/batched_sgemm.wgsl",      entryPoints: ["main"] },
+  },
+  dnn: {
+    conv2d_im2col:    { path: "dnn/conv2d_im2col.wgsl",     entryPoints: ["im2col_nchw", "col2im_nchw", "conv_bias_act_nchw", "depthwise_conv2d_3x3"] },
+    norm_softmax:     { path: "dnn/norm_softmax.wgsl",      entryPoints: ["softmax_rows", "softmax_backward", "layernorm_rows", "batchnorm2d_infer"] },
+    pool2d:           { path: "dnn/pool2d.wgsl",            entryPoints: ["main"] },
+    activation:       { path: "dnn/activation.wgsl",        entryPoints: ["main"] },
+    flash_attention:  { path: "dnn/flash_attention.wgsl",   entryPoints: ["main"] },
+  },
+  graph: {
+    graph_traverse:   { path: "graph/graph_traverse.wgsl",  entryPoints: ["bfs_level_step", "sssp_relax_step", "pagerank_pull_step", "cc_hook", "cc_compress", "triangle_jaccard_csr"] },
+  },
+  spatial: {
+    lbvh_knn:         { path: "spatial/lbvh_knn.wgsl",      entryPoints: ["morton_encode_3d", "reorder_init_leaves", "lbvh_build_karras", "lbvh_refit_wave", "lbvh_knn8_query", "lbvh_radius_count"] },
+    geo_ops:          { path: "spatial/geo_ops.wgsl",       entryPoints: ["point_in_polygon", "haversine_km"] },
   },
   demos: {
     orbital_fit:      { path: "demos/orbital_fit_showcase.wgsl", entryPoints: ["main"], prepend: ["core/df64.wgsl"] },

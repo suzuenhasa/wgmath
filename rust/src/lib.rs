@@ -1,10 +1,11 @@
 //! `wgnum` — Zero-Dependency, Cross-Vendor Pure-WGSL GPU Numerics Library
 //!
-//! Embeds the exact same 52 `.wgsl` compute & render kernels verified across
-//! Dawn/DX12, Vulkan, and Apple Silicon Metal (`wgBLAS`, `df64`, `wgSOLVER`,
-//! `wgSPARSE`, `wgFFT`, and deadlock-free `wgThrust` primitives) plus pure-Rust
-//! host helpers for `df64` packing, exact FP64-split FFT twiddles, CUDA 12/13
-//! `SELL-32` conversion, and DAG Topological Level-Set analysis.
+//! Embeds the exact same 67 `.wgsl` compute & render kernels verified across
+//! Dawn/DX12, Vulkan, and Apple Silicon Metal across all 10 CUDA-equivalent pillars
+//! (`wgBLAS`, `df64`, `wgSOLVER`, `wgSPARSE`, `wgFFT`, `wgThrust`, `wgRAND`,
+//! `wgTENSOR`, `wgDNN`, `wgGRAPH`, `wgSPATIAL`) plus pure-Rust host helpers for
+//! `df64` packing, exact FP64-split FFT twiddles, CUDA 12/13 `SELL-32` conversion,
+//! and DAG Topological Level-Set analysis.
 
 /// Core precision (`df64`) & deadlock-free parallel primitive WGSL sources.
 pub mod core {
@@ -70,6 +71,41 @@ pub mod fft {
     pub const FFT_1D_R2C_C2R: &str = include_str!("../../shaders/fft/fft_1d_r2c_c2r.wgsl");
     pub const FFT_2D_C2C: &str = include_str!("../../shaders/fft/fft_2d_c2c.wgsl");
     pub const FFT_1D_DF64_BODY: &str = include_str!("../../shaders/fft/fft_1d_df64.wgsl");
+}
+
+/// `wgRAND` (`cuRAND` pillar: bit-exact Philox4x32-10, Uniform/df64/Normal/LogNormal/Poisson/Gamma, Sobol32 QMC).
+pub mod rand {
+    pub const PHILOX4X32: &str = include_str!("../../shaders/rand/philox4x32.wgsl");
+    pub const SOBOL32_QMC: &str = include_str!("../../shaders/rand/sobol32_qmc.wgsl");
+}
+
+/// `wgTENSOR` (`cuTENSOR` 2.0 pillar: N-D Permute, SMEM 2D Permute, Broadcast Elementwise, df64 Reduce, Batched SGEMM).
+pub mod tensor {
+    pub const TENSOR_PERMUTE: &str = include_str!("../../shaders/tensor/tensor_permute.wgsl");
+    pub const TENSOR_PERMUTE_2D: &str = include_str!("../../shaders/tensor/tensor_permute_2d.wgsl");
+    pub const TENSOR_ELEMENTWISE: &str = include_str!("../../shaders/tensor/tensor_elementwise.wgsl");
+    pub const TENSOR_REDUCE_BODY: &str = include_str!("../../shaders/tensor/tensor_reduce.wgsl");
+    pub const BATCHED_SGEMM: &str = include_str!("../../shaders/tensor/batched_sgemm.wgsl");
+}
+
+/// `wgDNN` (`cuDNN` 9 pillar: Conv2D Im2Col/Col2Im/BiasAct, Depthwise3x3, Softmax, LayerNorm/RMSNorm, BatchNorm2D, Pool2D, Activations, FlashAttention-2).
+pub mod dnn {
+    pub const CONV2D_IM2COL: &str = include_str!("../../shaders/dnn/conv2d_im2col.wgsl");
+    pub const NORM_SOFTMAX: &str = include_str!("../../shaders/dnn/norm_softmax.wgsl");
+    pub const POOL2D: &str = include_str!("../../shaders/dnn/pool2d.wgsl");
+    pub const ACTIVATION: &str = include_str!("../../shaders/dnn/activation.wgsl");
+    pub const FLASH_ATTENTION: &str = include_str!("../../shaders/dnn/flash_attention.wgsl");
+}
+
+/// `wgGRAPH` (`cuGraph` pillar: Frontier BFS, Weighted SSSP, PageRank, Shiloach-Vishkin CC, Exact Triangles & Jaccard).
+pub mod graph {
+    pub const GRAPH_TRAVERSE: &str = include_str!("../../shaders/graph/graph_traverse.wgsl");
+}
+
+/// `wgSPATIAL` (`cuSpatial` / LBVH pillar: Morton 3D, Karras LBVH, Wavefront Refit, Exact k-NN, Radius Search, PIP, Haversine).
+pub mod spatial {
+    pub const LBVH_KNN: &str = include_str!("../../shaders/spatial/lbvh_knn.wgsl");
+    pub const GEO_OPS: &str = include_str!("../../shaders/spatial/geo_ops.wgsl");
 }
 
 /// Interactive showcase demo WGSL sources (orbital fit, soft-body, fluid, hair/fur, SVD denoiser, 2D FFT lab).
@@ -227,10 +263,11 @@ mod tests {
     }
 
     #[test]
-    fn all_52_wgsl_shader_files_parse_and_validate_with_naga() {
+    fn all_67_wgsl_shader_files_parse_and_validate_with_naga() {
         let df64_canary = core::compose_df64(core::DF64_CANARY_BODY);
         let orbital_fit = core::compose_df64(demos::ORBITAL_FIT_BODY);
         let fft_1d_df64 = core::compose_df64(fft::FFT_1D_DF64_BODY);
+        let tensor_reduce = core::compose_df64(tensor::TENSOR_REDUCE_BODY);
 
         let all: &[(&str, &str)] = &[
             ("core/df64_canary", &df64_canary),
@@ -273,6 +310,21 @@ mod tests {
             ("fft/fft_1d_r2c_c2r", fft::FFT_1D_R2C_C2R),
             ("fft/fft_2d_c2c", fft::FFT_2D_C2C),
             ("fft/fft_1d_df64", &fft_1d_df64),
+            ("rand/philox4x32", rand::PHILOX4X32),
+            ("rand/sobol32_qmc", rand::SOBOL32_QMC),
+            ("tensor/tensor_permute", tensor::TENSOR_PERMUTE),
+            ("tensor/tensor_permute_2d", tensor::TENSOR_PERMUTE_2D),
+            ("tensor/tensor_elementwise", tensor::TENSOR_ELEMENTWISE),
+            ("tensor/tensor_reduce", &tensor_reduce),
+            ("tensor/batched_sgemm", tensor::BATCHED_SGEMM),
+            ("dnn/conv2d_im2col", dnn::CONV2D_IM2COL),
+            ("dnn/norm_softmax", dnn::NORM_SOFTMAX),
+            ("dnn/pool2d", dnn::POOL2D),
+            ("dnn/activation", dnn::ACTIVATION),
+            ("dnn/flash_attention", dnn::FLASH_ATTENTION),
+            ("graph/graph_traverse", graph::GRAPH_TRAVERSE),
+            ("spatial/lbvh_knn", spatial::LBVH_KNN),
+            ("spatial/geo_ops", spatial::GEO_OPS),
             ("demos/orbital_fit", &orbital_fit),
             ("demos/softbody_sim", demos::SOFTBODY_SIM),
             ("demos/softbody_render", demos::SOFTBODY_RENDER),

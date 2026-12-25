@@ -1,0 +1,156 @@
+{
+  "timestamp": "2026-12-25T06:13:51.081Z",
+  "milestones": {
+    "m7_wgrand": {
+      "philox_bit_exact": {
+        "bitDiffs": 0,
+        "pass": true
+      },
+      "philox_uniform_64m": {
+        "ms": 1.0444,
+        "gbps": 257.0236078130984,
+        "mean": 0.4998713319402938,
+        "vari": 0.08328725347078228,
+        "pass": true
+      },
+      "philox_normal_64m": {
+        "ms": 0.860216,
+        "gbps": 312.0558743385382,
+        "mean": -0.0008376253380932728,
+        "std": 1.0000878731487655,
+        "pass": true
+      },
+      "philox_poisson_16m": {
+        "ms": 4.559264,
+        "gbps": 14.719231876022096,
+        "mean": 8.001008987426758,
+        "vari": 8.007555897227576,
+        "pass": true
+      },
+      "sobol32_16m": {
+        "ms": 1.0195093333333334,
+        "gbps": 65.82466859875076,
+        "qmc8dErr": 3.855017825649121e-05,
+        "pass": true
+      }
+    },
+    "m8_wgtensor": {
+      "permute_4d_16m": {
+        "ms": 0.340016,
+        "gbps": 394.7394475554092,
+        "maxErr": 0,
+        "pass": true
+      },
+      "reduce_4d_df64": {
+        "ms": 0.47963733333333325,
+        "gbps": 139.91584752924436,
+        "relErr": 5.687118529433512e-11,
+        "pass": true
+      },
+      "contract_4d": {
+        "ms": 0.114592,
+        "tflops": 1.171266126780229,
+        "relL2": 0,
+        "pass": true
+      },
+      "batched_qk": {
+        "ms": 0.662404,
+        "tflops": 1.2157329484725334,
+        "relL2": 1.475552931090172e-07,
+        "pass": true
+      }
+    },
+    "m9_wgdnn": {
+      "conv2d_resnet": {
+        "ms": 1.345376,
+        "tflops": 2.749696834193564,
+        "relL2": 5.971584165230876e-07,
+        "pass": true
+      },
+      "dwconv2d": {
+        "ms": 0.45465599999999995,
+        "gbps": 113.00900900900902,
+        "maxErr": 2.0843497416933587e-07,
+        "pass": true
+      },
+      "softmax": {
+        "ms": 0.144496,
+        "gbps": 232.21703022921048,
+        "maxErr": 4.419015353293587e-10,
+        "pass": true
+      },
+      "layernorm": {
+        "ms": 0.128568,
+        "gbps": 260.98587517889365,
+        "maxErr": 9.355348651318707e-08,
+        "pass": true
+      },
+      "maxpool2d": {
+        "ms": 0.059976,
+        "gbps": 267.7124183006536,
+        "maxErr": 0,
+        "pass": true
+      },
+      "flash_attention": {
+        "ms": 11.127424,
+        "tflops": 0.3859803756916246,
+        "relL2": 1.8623615853352678e-08,
+        "pass": true
+      }
+    },
+    "m10_wggraph_spatial": {
+      "graph_bfs_262k": {
+        "ms": 0.483376,
+        "gteps": 3.7452252490814604,
+        "levels": 16,
+        "mismatches": 0,
+        "pass": true
+      },
+      "graph_pagerank_262k": {
+        "ms": 3.017728,
+        "meps": 17997.168730912792,
+        "sumPr": 1,
+        "pass": true
+      },
+      "graph_cc_tri": {
+        "ms": 0.07672,
+        "nComps": 4,
+        "triangles": 4096,
+        "pass": true
+      },
+      "lbvh_build": {
+        "ms": 0.705904,
+        "mPtsPerSec": 92.83981957886624,
+        "pass": true
+      },
+      "lbvh_knn8": {
+        "ms": 1.831744,
+        "mQueriesPerSec": 35.77792529960519,
+        "recallPct": 100,
+        "pass": true
+      },
+      "spatial_pip_1m": {
+        "ms": 0.359768,
+        "mpps": 2914.589402059105,
+        "diff": 0,
+        "pass": true
+      },
+      "spatial_haversine": {
+        "nycLonKm": 5570.22802734375,
+        "tokSydKm": 7825.82666015625,
+        "maxErrKm": 0.0027658409662763006,
+        "pass": true
+      }
+    }
+  },
+  "adapter": {
+    "vendor": "nvidia",
+    "architecture": "turing",
+    "features": [
+      "timestamp-query",
+      "shader-f16",
+      "subgroups",
+      "float32-filterable"
+    ]
+  }
+}

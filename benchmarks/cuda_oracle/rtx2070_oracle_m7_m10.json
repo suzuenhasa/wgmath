@@ -1,0 +1,141 @@
+{
+  "gpu": "NVIDIA GeForce RTX 2070",
+  "benchmarks": [
+    {
+      "key": "curand_philox_uniform_64m",
+      "label": "cuRAND Philox4x32 Uniform",
+      "size": "64M f32",
+      "ms": 2.53604,
+      "metric": 105.848,
+      "unit": "GB/s"
+    },
+    {
+      "key": "curand_philox_normal_64m",
+      "label": "cuRAND Philox4x32 Normal",
+      "size": "64M f32",
+      "ms": 2.94731,
+      "metric": 91.0782,
+      "unit": "GB/s"
+    },
+    {
+      "key": "curand_philox_poisson_16m",
+      "label": "cuRAND Philox4x32 Poisson(8)",
+      "size": "16M u32",
+      "ms": 2.50528,
+      "metric": 26.787,
+      "unit": "GB/s"
+    },
+    {
+      "key": "curand_sobol32_16m",
+      "label": "cuRAND Sobol32 QMC (64D)",
+      "size": "16M f32",
+      "ms": 0.671854,
+      "metric": 99.886,
+      "unit": "GB/s"
+    },
+    {
+      "key": "cutensor_permute_16m",
+      "label": "CUDA 4D Permute NCHW->NHWC",
+      "size": "64x64x64x64",
+      "ms": 1.75881,
+      "metric": 76.3119,
+      "unit": "GB/s"
+    },
+    {
+      "key": "cutensor_reduce_16m",
+      "label": "CUDA 4D Mode Reduction",
+      "size": "64^4 -> 64^2",
+      "ms": 0.507695,
+      "metric": 132.183,
+      "unit": "GB/s"
+    },
+    {
+      "key": "cutensor_contract_4d",
+      "label": "cuBLAS 4D Contraction (256x1024x256)",
+      "size": "16x16x32x32",
+      "ms": 0.306078,
+      "metric": 0.438508,
+      "unit": "TFLOPS"
+    },
+    {
+      "key": "cutensor_batched_qk",
+      "label": "cuBLAS StridedBatched QK^T",
+      "size": "96x256x256x64",
+      "ms": 0.446842,
+      "metric": 1.80222,
+      "unit": "TFLOPS"
+    },
+    {
+      "key": "cuda_graph_bfs_262k",
+      "label": "CUDA Frontier BFS",
+      "size": "262k V / 1.8M E",
+      "ms": 5.12307,
+      "metric": 0.353385,
+      "unit": "GTEPS"
+    },
+    {
+      "key": "cuda_graph_pagerank_262k",
+      "label": "cuSPARSE PageRank (30 iters)",
+      "size": "262k V / 1.8M E",
+      "ms": 1.77139,
+      "metric": 30660.9,
+      "unit": "ME/s"
+    },
+    {
+      "key": "cuda_spatial_pip_1m",
+      "label": "CUDA Point-in-Polygon (64V)",
+      "size": "1,048,576 pts",
+      "ms": 0.556701,
+      "metric": 1883.55,
+      "unit": "Mpts/s"
+    },
+    {
+      "key": "cudnn_conv2d_resnet",
+      "label": "cuDNN 9 Conv2D 3x3 (ResNet)",
+      "size": "8x64->128 @ 56x56",
+      "ms": 1.7177,
+      "metric": 2.154,
+      "unit": "TFLOPS"
+    },
+    {
+      "key": "cudnn_dwconv2d",
+      "label": "cuDNN 9 DepthwiseConv2D 3x3",
+      "size": "16x128 @ 56x56",
+      "ms": 0.8534,
+      "metric": 60.2,
+      "unit": "GB/s"
+    },
+    {
+      "key": "cudnn_softmax_4096x1024",
+      "label": "cuDNN 9 Softmax",
+      "size": "4096 x 1024",
+      "ms": 0.0955,
+      "metric": 351.39,
+      "unit": "GB/s"
+    },
+    {
+      "key": "cudnn_maxpool2d",
+      "label": "cuDNN 9 MaxPool2D 2x2",
+      "size": "16x64 @ 56x56",
+      "ms": 0.2686,
+      "metric": 59.79,
+      "unit": "GB/s"
+    },
+    {
+      "key": "cuda_layernorm_4096x1024",
+      "label": "cuDNN 9 / PyTorch LayerNorm",
+      "size": "4096 x 1024",
+      "ms": 0.3466,
+      "metric": 96.81,
+      "unit": "GB/s"
+    },
+    {
+      "key": "cuda_flashattn_4x8x1024x64",
+      "label": "cuDNN 9 / PyTorch Causal SDPA",
+      "size": "4x8x1024x64",
+      "ms": 4.6211,
+      "metric": 0.929,
+      "unit": "TFLOPS"
+    }
+  ]
+}
