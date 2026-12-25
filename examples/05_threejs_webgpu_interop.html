@@ -2,21 +2,28 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>wgnum Example 05 — Zero-Copy Three.js WebGPURenderer + wgnum 2D wgFFT Ocean</title>
+  <title>wgnum Example 05 — AAA 3-IFFT Choppy Ocean (Three.js WebGPU + wgFFT)</title>
   <style>
     body { margin: 0; background: #040914; color: #e6edf8; font-family: system-ui, sans-serif; overflow: hidden; }
     #hud {
       position: fixed; top: 14px; left: 14px; z-index: 10;
-      background: rgba(9, 15, 28, 0.86); border: 1px solid #26314d; border-radius: 12px;
-      padding: 13px 16px; max-width: 420px; backdrop-filter: blur(8px);
+      background: rgba(8, 13, 24, 0.80); border: 1px solid rgba(102, 217, 255, 0.25); border-radius: 12px;
+      padding: 13px 16px; max-width: 390px; backdrop-filter: blur(10px);
     }
     #hud h1 { margin: 0 0 4px; font-size: 1.02rem; color: #66d9ff; }
-    #hud p { margin: 0 0 10px; font-size: 0.84rem; color: #9aaac7; line-height: 1.45; }
+    #hud p { margin: 0 0 10px; font-size: 0.82rem; color: #b4c2dc; line-height: 1.45; }
     #hud code { color: #34d399; }
-    .row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 0.83rem; font-family: ui-monospace, monospace; }
+    .row { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; font-size: 0.81rem; font-family: ui-monospace, monospace; }
+    .row span.lbl { min-width: 108px; color: #cbd5e1; }
     input[type="range"] { flex: 1; accent-color: #38bdf8; }
-    #stat { font-family: ui-monospace, monospace; font-size: 0.8rem; color: #34d399; }
-    #hud a { color: #66d9ff; font-size: 0.82rem; }
+    .presets { display: flex; gap: 6px; margin: 8px 0 9px; }
+    .presets button {
+      flex: 1; padding: 6px 8px; border-radius: 8px; border: 1px solid #334155;
+      background: #131c31; color: #e2e8f0; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+    }
+    .presets button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    #stat { font-family: ui-monospace, monospace; font-size: 0.78rem; color: #34d399; }
+    #hud a { color: #66d9ff; font-size: 0.8rem; text-decoration: none; }
   </style>
   <script type="importmap">
     {
@@ -32,88 +39,356 @@
 <body>
   <div id="hud">
     <a href="./">&larr; All Examples</a>
-    <h1>05 &bull; Zero-Copy Three.js <code>WebGPURenderer</code> + <code>wgnum</code></h1>
-    <p><strong>100% Zero-CPU-Readback VRAM Interop!</strong> Every frame, <code>wgnum</code> runs a full <code>256&times;256</code> <strong>2D Inverse <code>wgFFT</code></strong> Phillips ocean spectrum and writes vertex heights, surface normals &amp; foam colors <strong>directly into Three.js's <code>StorageBufferAttribute</code> VRAM buffers</strong> at 60 FPS! Drag to orbit, scroll to zoom.</p>
-    <div class="row">
-      <span>Wind: <strong id="wval">18</strong> m/s</span>
-      <input id="wind" type="range" min="8" max="34" step="1" value="18" />
+    <h1>05 &bull; AAA 3-IFFT Choppy Ocean (<code>wgnum</code> + Three.js)</h1>
+    <p><strong>100% Zero-Copy VRAM!</strong> Every frame runs <strong>3 batched <code>256&times;256</code> 2D Inverse <code>wgFFT</code>s</strong> (height + choppy X/Z displacement) + <strong>Jacobian whitecap foam</strong> + <strong>per-pixel capillary ripples, Fresnel sky reflections &amp; emerald subsurface glow</strong> across a seamless tiled horizon!</p>
+    <div class="presets">
+      <button id="p-sunset" class="active">🌅 Sunset</button>
+      <button id="p-tropical">🏝️ Tropical</button>
+      <button id="p-moon">🌙 Moonlit</button>
     </div>
+    <div class="row"><span class="lbl">Wind: <strong id="wval">20</strong> m/s</span><input id="wind" type="range" min="7" max="34" step="1" value="20" /></div>
+    <div class="row"><span class="lbl">Chop: <strong id="cval">1.35</strong></span><input id="chop" type="range" min="0.0" max="2.2" step="0.05" value="1.35" /></div>
     <div id="stat">Initializing shared WebGPU device &amp; Three.js...</div>
   </div>
 
   <script type="module">
     import * as THREE from "three/webgpu";
+    import { wgslFn, uniform, positionWorld, normalWorld, cameraPosition, attribute } from "three/tsl";
     import { OrbitControls } from "three/addons/controls/OrbitControls.js";
     import { requestOptimalDevice, createWgNum } from "/sdk/index.js";
 
     const stat = document.getElementById("stat");
-    const windSlider = document.getElementById("wind");
-    const windVal = document.getElementById("wval");
 
-    // Tiny WGSL bridge kernel: converts wgFFT 2D complex heights directly into
-    // Three.js's live VRAM `position`, `normal`, and `color` StorageBufferAttributes!
-    // ZERO mapAsync(), ZERO CPU loops, ZERO PCIe traffic!
-    const MESH_BRIDGE_WGSL = /* wgsl */ `
-      struct BridgeParams {
-        N: u32,
-        _p0: u32, _p1: u32, _p2: u32,
-        height_scale: f32,
-        grid_step: f32,
-        _p3: f32, _p4: f32,
+    // ========================================================================
+    // 1. GPU Compute Shader: Batched 3-Channel Tessendorf Ocean Spectrum
+    //    Outputs 3 simultaneous N x N spectra in ONE dispatch:
+    //      slice 0: h(k, t)             -> 2D IFFT = vertical wave height y
+    //      slice 1: -i*(kx/|k|)*h(k, t) -> 2D IFFT = choppy horizontal Dx
+    //      slice 2: -i*(kz/|k|)*h(k, t) -> 2D IFFT = choppy horizontal Dz
+    // ========================================================================
+    const TESSENDORF_3_WGSL = /* wgsl */ `
+      struct SpecParams {
+        N: u32, _p0: u32, _p1: u32, _p2: u32,
+        sim_time: f32,
+        wind_speed: f32,
+        wind_dir: f32,
+        domain_len: f32,
       }
-      @group(0) @binding(0) var<uniform> bp: BridgeParams;
-      @group(0) @binding(1) var<storage, read> fft_h: array<vec2<f32>>;
-      // NOTE: Three.js WebGPUBackend AUTOMATICALLY pads StorageBufferAttribute(itemSize=3)
-      // to 16-byte stride (vec4<f32>) in VRAM! Bind as array<vec4<f32>>!
-      @group(0) @binding(2) var<storage, read_write> pos_vram: array<vec4<f32>>;
-      @group(0) @binding(3) var<storage, read_write> nrm_vram: array<vec4<f32>>;
-      @group(0) @binding(4) var<storage, read_write> col_vram: array<vec4<f32>>;
+      @group(0) @binding(0) var<uniform> sp: SpecParams;
+      @group(0) @binding(1) var<storage, read_write> spec_out: array<vec2<f32>>; // 3 * N * N
 
-      fn sample_h(x: u32, z: u32, N: u32) -> f32 {
-        let raw = fft_h[z * N + x].x * bp.height_scale;
-        // Soft hyperbolic crest limiter keeps swells realistic even at storm wind speeds
-        return tanh(raw * 0.65) * 1.45;
+      fn hash_u32(v_in: u32) -> u32 {
+        var v = v_in * 747796405u + 2891336453u;
+        let w = ((v >> ((v >> 28u) + 4u)) ^ v) * 277803737u;
+        return (w >> 22u) ^ w;
+      }
+      fn u01(seed: u32) -> f32 {
+        return (f32(hash_u32(seed) & 0x00ffffffu) + 0.5) * (1.0 / 16777216.0);
+      }
+      fn gauss2(ix: u32, iy: u32) -> vec2<f32> {
+        let s0 = ix * 1973u + iy * 9277u + 26699u;
+        let a = max(u01(s0), 1e-6);
+        let b = u01(s0 ^ 0x517cc1b7u);
+        let r = sqrt(-2.0 * log(a));
+        return vec2<f32>(r * cos(6.2831853 * b), r * sin(6.2831853 * b));
+      }
+      fn phillips(kx: f32, kz: f32, V: f32, wx: f32, wz: f32) -> f32 {
+        let k2 = kx * kx + kz * kz;
+        if (k2 < 1e-6) { return 0.0; }
+        let L = (V * V) / 9.81;
+        let kL2 = k2 * L * L;
+        let kdotw = (kx * wx + kz * wz) / sqrt(k2);
+        // Directional wave energy with gentle cross-swell so waves look natural & 3D
+        let dir_fwd = select(0.18, 1.0, kdotw > 0.0);
+        let dir_term = (0.12 + 0.88 * kdotw * kdotw) * dir_fwd;
+        let damp = exp(-k2 * 0.025);
+        return 3.2 * (exp(-1.0 / kL2) / (k2 * k2)) * dir_term * damp;
       }
 
       @compute @workgroup_size(16, 16)
       fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-        let N = bp.N;
+        let N = sp.N;
         if (gid.x >= N || gid.y >= N) { return; }
-        let x = gid.x;
-        let z = gid.y;
-        let idx = z * N + x;
 
-        let h  = sample_h(x, z, N);
-        let xm = (x + N - 1u) % N;
-        let xp = (x + 1u) % N;
-        let zm = (z + N - 1u) % N;
-        let zp = (z + 1u) % N;
+        let half = i32(N >> 1u);
+        let nx = select(i32(gid.x), i32(gid.x) - i32(N), i32(gid.x) >= half);
+        let nz = select(i32(gid.y), i32(gid.y) - i32(N), i32(gid.y) >= half);
 
-        let dh_dx = (sample_h(xp, z, N) - sample_h(xm, z, N)) / (2.0 * bp.grid_step);
-        let dh_dz = (sample_h(x, zp, N) - sample_h(x, zm, N)) / (2.0 * bp.grid_step);
-        let n = normalize(vec3<f32>(-dh_dx, 1.0, -dh_dz));
+        let kx = 6.2831853 * f32(nx) / sp.domain_len;
+        let kz = 6.2831853 * f32(nz) / sp.domain_len;
+        let kmag = sqrt(kx * kx + kz * kz);
+        let omega = sqrt(9.81 * kmag);
 
-        // Update ONLY y-height in place (x, z stay at PlaneGeometry grid coordinates!)
-        pos_vram[idx].y = h;
-        nrm_vram[idx] = vec4<f32>(n.x, n.y, n.z, 0.0);
+        let wx = cos(sp.wind_dir);
+        let wz = sin(sp.wind_dir);
+        let p_pos = sqrt(phillips(kx, kz, sp.wind_speed, wx, wz) * 0.5);
+        let p_neg = sqrt(phillips(-kx, -kz, sp.wind_speed, wx, wz) * 0.5);
 
-        // Deep sapphire troughs -> translucent turquoise mid-swells -> crisp whitecap crests
-        let t_h = clamp((h + 0.85) * 0.55, 0.0, 1.0);
-        let steep = clamp(length(vec2<f32>(dh_dx, dh_dz)) * 0.75, 0.0, 1.0);
-        let foam = smoothstep(0.72, 1.32, h + steep * 0.35);
-        let deep = vec3<f32>(0.012, 0.075, 0.21);
-        let swell = vec3<f32>(0.03, 0.38, 0.56);
-        let crest = vec3<f32>(0.86, 0.96, 1.00);
-        let c = mix(mix(deep, swell, t_h), crest, foam * 0.82);
-        col_vram[idx] = vec4<f32>(c.x, c.y, c.z, 1.0);
+        let mx = (N - gid.x) % N;
+        let mz = (N - gid.y) % N;
+        let h0_pos = gauss2(gid.x, gid.y) * p_pos;
+        let h0_neg = gauss2(mx, mz) * p_neg;
+        let h0_neg_c = vec2<f32>(h0_neg.x, -h0_neg.y);
+
+        let wt = omega * sp.sim_time;
+        let c = cos(wt);
+        let s = sin(wt);
+
+        let e_pos = vec2<f32>(h0_pos.x * c - h0_pos.y * s, h0_pos.x * s + h0_pos.y * c);
+        let e_neg = vec2<f32>(h0_neg_c.x * c + h0_neg_c.y * s, -h0_neg_c.x * s + h0_neg_c.y * c);
+        let h = e_pos + e_neg;
+
+        let inv_k = select(0.0, 1.0 / kmag, kmag > 1e-5);
+        // -i * (kx / |k|) * h = (h.y * kx/k, -h.x * kx/k)
+        let dx = vec2<f32>(h.y * kx * inv_k, -h.x * kx * inv_k);
+        let dz = vec2<f32>(h.y * kz * inv_k, -h.x * kz * inv_k);
+
+        let plane = N * N;
+        let idx = gid.y * N + gid.x;
+        spec_out[idx]             = h;
+        spec_out[plane + idx]     = dx;
+        spec_out[2u * plane + idx]= dz;
       }
     `;
 
+    // ========================================================================
+    // 2. GPU Compute Shader: Zero-Copy 3D Choppy Mesh + Jacobian Persistent Foam
+    //    Writes directly into Three.js StorageBufferAttributes (vec4<f32> stride!)
+    //    Grid is (N+1) x (N+1) = 257 x 257 so edge 256 wraps identically to 0 ->
+    //    100% CRACK-FREE SEAMLESS TILING TO THE HORIZON!
+    // ========================================================================
+    const OCEAN_BRIDGE_WGSL = /* wgsl */ `
+      struct BridgeParams {
+        N: u32,           // 256
+        V: u32,           // 257 (N + 1)
+        _p0: u32, _p1: u32,
+        world_size: f32,
+        height_scale: f32,
+        chop_scale: f32,
+        foam_decay: f32,
+      }
+      @group(0) @binding(0) var<uniform> bp: BridgeParams;
+      @group(0) @binding(1) var<storage, read> fft_3: array<vec2<f32>>;        // 3 * N * N
+      @group(0) @binding(2) var<storage, read_write> foam_state: array<f32>;   // N * N persistent foam
+      @group(0) @binding(3) var<storage, read_write> pos_vram: array<vec4<f32>>;
+      @group(0) @binding(4) var<storage, read_write> nrm_vram: array<vec4<f32>>;
+      @group(0) @binding(5) var<storage, read_write> col_vram: array<vec4<f32>>; // r=foam, g=crest, b=unused
+
+      fn disp_at(gx: u32, gz: u32, N: u32) -> vec3<f32> {
+        let plane = N * N;
+        let idx = gz * N + gx;
+        let y  = fft_3[idx].x * bp.height_scale;
+        let dx = fft_3[plane + idx].x * bp.height_scale * bp.chop_scale;
+        let dz = fft_3[2u * plane + idx].x * bp.height_scale * bp.chop_scale;
+        return vec3<f32>(dx, y, dz);
+      }
+
+      @compute @workgroup_size(16, 16)
+      fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+        let V = bp.V;
+        let N = bp.N;
+        if (gid.x >= V || gid.y >= V) { return; }
+
+        // Periodic wrap on the seam row/col (256 -> 0) for crack-free endless tiling!
+        let gx = gid.x & (N - 1u);
+        let gz = gid.y & (N - 1u);
+        let xm = (gx + N - 1u) & (N - 1u);
+        let xp = (gx + 1u) & (N - 1u);
+        let zm = (gz + N - 1u) & (N - 1u);
+        let zp = (gz + 1u) & (N - 1u);
+
+        let dC = disp_at(gx, gz, N);
+        let dL = disp_at(xm, gz, N);
+        let dR = disp_at(xp, gz, N);
+        let dD = disp_at(gx, zm, N);
+        let dU = disp_at(gx, zp, N);
+
+        let step = bp.world_size / f32(N);
+        let base_x = (f32(gid.x) / f32(N) - 0.5) * bp.world_size;
+        let base_z = (f32(gid.y) / f32(N) - 0.5) * bp.world_size;
+
+        // Exact 3D tangent vectors on the choppy displaced wave surface!
+        let tX = vec3<f32>(2.0 * step + (dR.x - dL.x), dR.y - dL.y, dR.z - dL.z);
+        let tZ = vec3<f32>(dU.x - dD.x, dU.y - dD.y, 2.0 * step + (dU.z - dD.z));
+        let nrm = normalize(cross(tZ, tX));
+
+        // Exact Tessendorf Folding Jacobian determinant J:
+        // J < 0.55 means horizontal wave crests are pinching / breaking into whitecaps!
+        let inv2s = 0.5 / step;
+        let jxx = 1.0 + (dR.x - dL.x) * inv2s;
+        let jzz = 1.0 + (dU.z - dD.z) * inv2s;
+        let jxz = (dU.x - dD.x) * inv2s;
+        let jzx = (dR.z - dL.z) * inv2s;
+        let jacobian = jxx * jzz - jxz * jzx;
+
+        let new_foam = clamp((0.68 - jacobian) * 1.65, 0.0, 1.0);
+        var foam = new_foam;
+        let f_idx = gz * N + gx;
+        if (gid.x < N && gid.y < N) {
+          let prev = foam_state[f_idx] * bp.foam_decay;
+          foam = max(prev, new_foam);
+          foam_state[f_idx] = foam;
+        } else {
+          foam = max(foam_state[f_idx], new_foam);
+        }
+
+        let v_idx = gid.y * V + gid.x;
+        pos_vram[v_idx] = vec4<f32>(base_x + dC.x, dC.y, base_z + dC.z, 1.0);
+        nrm_vram[v_idx] = vec4<f32>(nrm.x, nrm.y, nrm.z, 0.0);
+        // Pack physics attributes into vertex color channel for our per-pixel TSL water shader!
+        let crest = clamp((dC.y + 0.4) * 0.48, 0.0, 1.0);
+        col_vram[v_idx] = vec4<f32>(foam, crest, clamp(1.0 - jacobian, 0.0, 1.0), 1.0);
+      }
+    `;
+
+    // ========================================================================
+    // 3. Per-Pixel Photorealistic Atmospheric Sky & Water Optical WGSL Shaders
+    //    (Compiled directly into Three.js WebGPU via `three/tsl` `wgslFn`!)
+    // ========================================================================
+    const skyColorFn = wgslFn(`
+      fn sky_color(dir_in: vec3<f32>, sun_dir: vec3<f32>, zenith_col: vec3<f32>, horiz_col: vec3<f32>, sun_col: vec3<f32>) -> vec3<f32> {
+        let d = normalize(dir_in);
+        let elev = clamp(d.y, 0.0, 1.0);
+        // Rayleigh vertical sky gradient + warm horizon scattering band
+        let grad = pow(1.0 - elev, 3.2);
+        var col = mix(zenith_col, horiz_col, grad);
+        // Mie forward-scatter solar aureole + blazing crisp sun disk
+        let mu = max(dot(d, normalize(sun_dir)), 0.0);
+        let halo = pow(mu, 10.0) * 0.42 + pow(mu, 90.0) * 0.85;
+        let disk = smoothstep(0.99935, 0.99985, mu) * 5.5;
+        col = col + sun_col * (halo + disk);
+        // Subtle sunlit horizon cloud wisps
+        if (d.y > 0.015) {
+          let p = d.xz / (d.y + 0.14);
+          let w1 = sin(p.x * 1.4 + p.y * 0.7) * cos(p.y * 1.1 - p.x * 0.5);
+          let w2 = sin(p.x * 3.1 - p.y * 2.2) * 0.5;
+          let cloud = smoothstep(0.25, 0.95, (w1 + w2) * 0.5 + 0.5) * smoothstep(0.015, 0.25, d.y) * smoothstep(0.85, 0.2, d.y);
+          let c_tint = mix(horiz_col * 1.15, sun_col * 1.25, pow(mu, 4.0));
+          col = mix(col, c_tint, cloud * 0.24);
+        }
+        return col;
+      }
+    `);
+
+    const waterShadeFn = wgslFn(`
+      fn water_shade(
+        posW: vec3<f32>,
+        nrmW: vec3<f32>,
+        camPos: vec3<f32>,
+        physAttr: vec3<f32>,
+        sunDir: vec3<f32>,
+        zenithCol: vec3<f32>,
+        horizCol: vec3<f32>,
+        sunCol: vec3<f32>,
+        deepCol: vec3<f32>,
+        sssCol: vec3<f32>,
+        simTime: f32
+      ) -> vec3<f32> {
+        let toCam = camPos - posW;
+        let dist = length(toCam);
+        let V = toCam / max(dist, 1e-4);
+        let L = normalize(sunDir);
+
+        // --- A. Per-Pixel Multi-Octave Animated Capillary Micro-Ripples! ---
+        // Fades smoothly with distance so distant swells stay silky with zero aliasing!
+        let detail_fade = exp(-dist * 0.012);
+        let p = posW.xz;
+        let t = simTime;
+        // 4 rotated drifting capillary wave octaves (cm-scale wind ripples)
+        let a1 = dot(p, vec2<f32>( 2.15,  1.35)) + t * 2.6;
+        let a2 = dot(p, vec2<f32>(-1.85,  2.45)) - t * 3.1;
+        let a3 = dot(p, vec2<f32>( 4.70, -3.20)) + t * 4.4;
+        let a4 = dot(p, vec2<f32>(-5.40, -4.10)) - t * 5.2;
+        let a5 = dot(p, vec2<f32>( 8.90,  6.30)) + t * 6.8;
+
+        let gx = (cos(a1) * 2.15 * 0.042
+                - cos(a2) * 1.85 * 0.034
+                + cos(a3) * 4.70 * 0.018
+                - cos(a4) * 5.40 * 0.012
+                + cos(a5) * 8.90 * 0.006) * detail_fade;
+        let gz = (cos(a1) * 1.35 * 0.042
+                + cos(a2) * 2.45 * 0.034
+                - cos(a3) * 3.20 * 0.018
+                - cos(a4) * 4.10 * 0.012
+                + cos(a5) * 6.30 * 0.006) * detail_fade;
+
+        let N = normalize(normalize(nrmW) + vec3<f32>(-gx, 0.0, -gz));
+
+        // --- B. Exact Schlick Fresnel (F0 = 0.02 for real water IOR 1.333!) ---
+        let ndotv = max(dot(N, V), 0.001);
+        let fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
+
+        // --- C. Sky Dome Mirror Reflection ---
+        var R = reflect(-V, N);
+        R.y = max(R.y, 0.008); // clamp below-horizon grazing reflections cleanly
+        let refl_col = sky_color(R, L, zenithCol, horizCol, sunCol);
+
+        // --- D. Deep Water Absorption + Emerald Subsurface Scattering (SSS)! ---
+        let foam_j = physAttr.x;
+        let crest  = physAttr.y;
+        let ndotl  = max(dot(N, L), 0.0);
+        // Sunlight transmitting THROUGH thin pinched crests toward the camera!
+        let sss_dir = pow(max(dot(V, -L + N * 0.45), 0.0), 4.0);
+        let sss_up  = pow(max(dot(N, vec3<f32>(0.0, 1.0, 0.0)), 0.0), 2.0) * 0.35;
+        let sss_amt = (sss_dir * 1.15 + sss_up) * (0.25 + 0.95 * crest);
+        let water_body = deepCol * (0.45 + 0.55 * ndotl) + sssCol * sss_amt * (0.5 + 0.5 * sunCol);
+
+        var col = mix(water_body, refl_col, clamp(fresnel * 1.08, 0.0, 0.96));
+
+        // --- E. Dual-Lobe Crisp Sun Glitter Path (Broad Sheens + Pinpoint Sparkles!) ---
+        let H = normalize(L + V);
+        let ndoth = max(dot(N, H), 0.0);
+        let spec_broad  = pow(ndoth, 90.0) * 0.55;
+        let spec_glint  = pow(ndoth, 1100.0) * 6.5;
+        col = col + sunCol * (spec_broad + spec_glint) * (0.35 + 0.65 * fresnel);
+
+        // --- F. Lacy Cellular Seafoam from Real GPU Tessendorf Jacobian! ---
+        let fp = p * 0.62 + vec2<f32>(t * 0.25, -t * 0.18);
+        let f1 = sin(fp.x * 2.3 + sin(fp.y * 2.7)) * cos(fp.y * 2.1 - cos(fp.x * 1.9));
+        let f2 = sin(fp.x * 6.1 - fp.y * 5.3 + t * 0.5) * cos(fp.y * 6.7 + fp.x * 4.9);
+        let lace = clamp((f1 * 0.55 + f2 * 0.45) * 0.5 + 0.52, 0.0, 1.0);
+        let foam_mask = smoothstep(0.18, 0.75, foam_j * (0.55 + 0.85 * lace)) * exp(-dist * 0.0055);
+        let foam_col = mix(horizCol * 0.85 + vec3<f32>(0.25), vec3<f32>(0.96, 0.98, 1.0), 0.55 + 0.45 * ndotl);
+        col = mix(col, foam_col, clamp(foam_mask * 0.92, 0.0, 0.95));
+
+        // --- G. Seamless Atmospheric Horizon Haze (Blends Endless Tiles into Sky!) ---
+        let fog_f = 1.0 - exp(-pow(dist * 0.0085, 2.0));
+        let horiz_view = sky_color(normalize(vec3<f32>(-V.x, 0.02, -V.z)), L, zenithCol, horizCol, sunCol);
+        col = mix(col, horiz_view, clamp(fog_f, 0.0, 1.0));
+
+        return col;
+      }
+    `, [skyColorFn]);
+
+    const PRESETS = {
+      sunset: {
+        sunDir: new THREE.Vector3(0.55, 0.145, -0.82).normalize(),
+        zenith: new THREE.Color(0x0b1c3d),
+        horiz:  new THREE.Color(0xd97343),
+        sunCol: new THREE.Color(0xffb86c),
+        deep:   new THREE.Color(0x03172b),
+        sss:    new THREE.Color(0x0a8f88),
+      },
+      tropical: {
+        sunDir: new THREE.Vector3(0.38, 0.62, -0.68).normalize(),
+        zenith: new THREE.Color(0x1659a8),
+        horiz:  new THREE.Color(0x9bd7f2),
+        sunCol: new THREE.Color(0xfff4d6),
+        deep:   new THREE.Color(0x022845),
+        sss:    new THREE.Color(0x0ec4b8),
+      },
+      moon: {
+        sunDir: new THREE.Vector3(-0.45, 0.24, -0.86).normalize(),
+        zenith: new THREE.Color(0x030714),
+        horiz:  new THREE.Color(0x182b4d),
+        sunCol: new THREE.Color(0xa6c8ff),
+        deep:   new THREE.Color(0x020a18),
+        sss:    new THREE.Color(0x0c4c70),
+      },
+    };
+
     async function main() {
-      // ======================================================================
-      // RULE #1: Acquire ONE optimal GPUDevice with wgnum and pass it into
-      //          Three.js `WebGPURenderer({ device })`!
-      // ======================================================================
+      // 1. Shared single GPUDevice owned by wgnum & handed straight to Three.js!
       const { device } = await requestOptimalDevice();
       const wg = createWgNum(device, { shaderBaseUrl: "/shaders" });
 
@@ -121,52 +396,81 @@
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.15;
+      renderer.toneMappingExposure = 1.08;
       document.body.appendChild(renderer.domElement);
       await renderer.init();
 
       const scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x050b18);
-      scene.fog = new THREE.FogExp2(0x050b18, 0.011);
-
-      const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 250);
-      camera.position.set(22, 13, 25);
+      const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.2, 600);
+      camera.position.set(0, 8.5, 28);
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
-      controls.target.set(0, 0, 0);
+      controls.maxPolarAngle = Math.PI * 0.488; // keep camera above water surface!
+      controls.minDistance = 6;
+      controls.maxDistance = 90;
+      controls.target.set(0, 0.5, -18);
 
-      scene.add(new THREE.HemisphereLight(0x9bd4ff, 0x091628, 1.05));
-      const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
-      sun.position.set(26, 22, -18);
-      scene.add(sun);
-      const rim = new THREE.DirectionalLight(0x38bdf8, 0.9);
-      rim.position.set(-20, 10, 22);
-      scene.add(rim);
+      // Shared live lighting uniforms for BOTH the Sky Dome AND Water Optics!
+      const uSunDir    = uniform(PRESETS.sunset.sunDir.clone());
+      const uZenithCol = uniform(PRESETS.sunset.zenith.clone());
+      const uHorizCol  = uniform(PRESETS.sunset.horiz.clone());
+      const uSunCol    = uniform(PRESETS.sunset.sunCol.clone());
+      const uDeepCol   = uniform(PRESETS.sunset.deep.clone());
+      const uSssCol    = uniform(PRESETS.sunset.sss.clone());
+      const uSimTime   = uniform(0.0);
 
-      // ======================================================================
-      // RULE #2: Attach `THREE.StorageBufferAttribute`s so Three.js allocates
-      //          raw VRAM buffers with GPUBufferUsage.STORAGE | VERTEX!
-      // ======================================================================
-      const N = 256; // 256 x 256 = 65,536 vertices, 130,050 triangles — 60 FPS!
-      const WORLD_SIZE = 38.0;
-      const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, N - 1, N - 1);
+      // Analytic Atmospheric Sky Dome (matches Fresnel ocean reflections 1:1!)
+      const skyMat = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false });
+      skyMat.colorNode = skyColorFn({
+        dir_in: positionWorld.normalize(),
+        sun_dir: uSunDir,
+        zenith_col: uZenithCol,
+        horiz_col: uHorizCol,
+        sun_col: uSunCol,
+      });
+      scene.add(new THREE.Mesh(new THREE.SphereGeometry(320, 48, 24), skyMat));
+
+      // Seamless Periodic 257 x 257 Ocean Patch Geometry (Zero-Copy StorageBufferAttributes!)
+      const N = 256;
+      const V = N + 1;
+      const TILE_SIZE = 44.0;
+      const geo = new THREE.PlaneGeometry(TILE_SIZE, TILE_SIZE, N, N);
       geo.rotateX(-Math.PI / 2);
 
       const posAttr = new THREE.StorageBufferAttribute(new Float32Array(geo.attributes.position.array), 3);
       const nrmAttr = new THREE.StorageBufferAttribute(new Float32Array(geo.attributes.normal.array), 3);
-      const colArr = new Float32Array(N * N * 3).fill(0.2);
-      const colAttr = new THREE.StorageBufferAttribute(colArr, 3);
-
+      const colAttr = new THREE.StorageBufferAttribute(new Float32Array(V * V * 3), 3);
       geo.setAttribute("position", posAttr);
       geo.setAttribute("normal", nrmAttr);
       geo.setAttribute("color", colAttr);
 
-      const mat = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.18,
-        metalness: 0.12,
+      const waterMat = new THREE.MeshBasicNodeMaterial();
+      waterMat.colorNode = waterShadeFn({
+        posW: positionWorld,
+        nrmW: normalWorld,
+        camPos: cameraPosition,
+        physAttr: attribute("color", "vec3"),
+        sunDir: uSunDir,
+        zenithCol: uZenithCol,
+        horizCol: uHorizCol,
+        sunCol: uSunCol,
+        deepCol: uDeepCol,
+        sssCol: uSssCol,
+        simTime: uSimTime,
       });
-      scene.add(new THREE.Mesh(geo, mat));
+
+      // Tile 7 x 7 = 49 seamless periodic patches sharing the EXACT SAME zero-copy VRAM geometry!
+      // Gives a 308 x 308 endless horizon ocean from ONE single 256x256 3-IFFT solve!
+      const oceanGroup = new THREE.Group();
+      for (let tz = -3; tz <= 3; tz++) {
+        for (let tx = -3; tx <= 3; tx++) {
+          const tile = new THREE.Mesh(geo, waterMat);
+          tile.position.set(tx * TILE_SIZE, 0, tz * TILE_SIZE);
+          tile.frustumCulled = false;
+          oceanGroup.add(tile);
+        }
+      }
+      scene.add(oceanGroup);
 
       // Render 1 initial frame so Three.js WebGPUBackend creates the underlying GPUBuffers in VRAM!
       await renderer.renderAsync(scene, camera);
@@ -174,88 +478,76 @@
       const posGpuBuf = renderer.backend.get(posAttr).buffer;
       const nrmGpuBuf = renderer.backend.get(nrmAttr).buffer;
       const colGpuBuf = renderer.backend.get(colAttr).buffer;
-      if (!posGpuBuf || !nrmGpuBuf || !colGpuBuf) {
-        throw new Error("Could not acquire Three.js StorageBufferAttribute GPUBuffers!");
-      }
 
-      // Pre-allocate ALL wgnum 2D wgFFT & bridge pipelines, buffers, uniforms & bind groups ONCE!
-      const bytes = N * N * 8;
-      const pipeOcean = await wg.getPipeline("demos", "fft_lab", "gen_ocean_spectrum");
-      const pipeFft1d = await wg.getPipeline("fft", "fft_1d_c2c", "fft_1d_smem");
-      const pipeTrans = await wg.getPipeline("fft", "fft_2d_c2c", "transpose_c2c");
-      const pipeBridge = device.createComputePipeline({
-        label: "wgnum:threejs_ocean_bridge",
-        layout: "auto",
-        compute: { module: device.createShaderModule({ code: MESH_BRIDGE_WGSL }), entryPoint: "main" },
-      });
+      // Compile 3-channel Tessendorf + unmodified wgnum 2D wgFFT + zero-copy mesh bridge!
+      const pipeSpec   = device.createComputePipeline({ label: "ocean_spec_3", layout: "auto", compute: { module: device.createShaderModule({ code: TESSENDORF_3_WGSL }), entryPoint: "main" } });
+      const pipeFft1d  = await wg.getPipeline("fft", "fft_1d_c2c", "fft_1d_smem");
+      const pipeTrans  = await wg.getPipeline("fft", "fft_2d_c2c", "transpose_c2c");
+      const pipeBridge = device.createComputePipeline({ label: "ocean_bridge", layout: "auto", compute: { module: device.createShaderModule({ code: OCEAN_BRIDGE_WGSL }), entryPoint: "main" } });
 
-      const uLab    = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const bytes3 = 3 * N * N * 8; // 3 simultaneous 256x256 complex grids!
+      const bufSpec = device.createBuffer({ size: bytes3, usage: GPUBufferUsage.STORAGE });
+      const bufTmp1 = device.createBuffer({ size: bytes3, usage: GPUBufferUsage.STORAGE });
+      const bufTmp2 = device.createBuffer({ size: bytes3, usage: GPUBufferUsage.STORAGE });
+      const bufOut  = device.createBuffer({ size: bytes3, usage: GPUBufferUsage.STORAGE });
+      const bufFoam = device.createBuffer({ size: N * N * 4, usage: GPUBufferUsage.STORAGE });
+
+      const uSpec   = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const uFftInv = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const uTr     = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const uBridge = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
+      // Batched 3-channel 2D IFFT uniforms (batch = 3 * N rows, batch = 3 transposes!)
       {
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
-        dv.setUint32(0, N, true); dv.setUint32(4, 8, true); dv.setUint32(8, N, true); // log2(256) = 8
+        dv.setUint32(0, N, true); dv.setUint32(4, 8, true); dv.setUint32(8, 3 * N, true);
         dv.setFloat32(16, 1.0, true); dv.setFloat32(20, 1.0 / N, true);
         device.queue.writeBuffer(uFftInv, 0, ab);
       }
       {
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
-        dv.setUint32(0, N, true); dv.setUint32(4, N, true); dv.setUint32(8, 1, true);
+        dv.setUint32(0, N, true); dv.setUint32(4, N, true); dv.setUint32(8, 3, true);
         device.queue.writeBuffer(uTr, 0, ab);
       }
-      {
-        const ab = new ArrayBuffer(32), dv = new DataView(ab);
-        dv.setUint32(0, N, true);
-        dv.setFloat32(16, 26.0, true);                      // calibrated wave height scale
-        dv.setFloat32(20, WORLD_SIZE / (N - 1), true);      // exact finite-diff grid spacing
-        device.queue.writeBuffer(uBridge, 0, ab);
-      }
 
-      const bufSpec = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE });
-      const bufTmp1 = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE });
-      const bufTmp2 = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE });
-      const bufOut  = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE });
-
-      const bgOcean = device.createBindGroup({
-        layout: pipeOcean.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: uLab } }, { binding: 1, resource: { buffer: bufSpec } }],
-      });
-      const bgFftRow = device.createBindGroup({
-        layout: pipeFft1d.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: uFftInv } }, { binding: 1, resource: { buffer: bufSpec } }, { binding: 2, resource: { buffer: bufTmp1 } }],
-      });
-      const bgTr1 = device.createBindGroup({
-        layout: pipeTrans.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: uTr } }, { binding: 1, resource: { buffer: bufTmp1 } }, { binding: 2, resource: { buffer: bufTmp2 } }],
-      });
-      const bgFftCol = device.createBindGroup({
-        layout: pipeFft1d.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: uFftInv } }, { binding: 1, resource: { buffer: bufTmp2 } }, { binding: 2, resource: { buffer: bufTmp1 } }],
-      });
-      const bgTr2 = device.createBindGroup({
-        layout: pipeTrans.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: uTr } }, { binding: 1, resource: { buffer: bufTmp1 } }, { binding: 2, resource: { buffer: bufOut } }],
-      });
+      const bgSpec   = device.createBindGroup({ layout: pipeSpec.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uSpec } }, { binding: 1, resource: { buffer: bufSpec } }] });
+      const bgFftRow = device.createBindGroup({ layout: pipeFft1d.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uFftInv } }, { binding: 1, resource: { buffer: bufSpec } }, { binding: 2, resource: { buffer: bufTmp1 } }] });
+      const bgTr1    = device.createBindGroup({ layout: pipeTrans.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uTr } }, { binding: 1, resource: { buffer: bufTmp1 } }, { binding: 2, resource: { buffer: bufTmp2 } }] });
+      const bgFftCol = device.createBindGroup({ layout: pipeFft1d.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uFftInv } }, { binding: 1, resource: { buffer: bufTmp2 } }, { binding: 2, resource: { buffer: bufTmp1 } }] });
+      const bgTr2    = device.createBindGroup({ layout: pipeTrans.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uTr } }, { binding: 1, resource: { buffer: bufTmp1 } }, { binding: 2, resource: { buffer: bufOut } }] });
       const bgBridge = device.createBindGroup({
         layout: pipeBridge.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: uBridge } },
           { binding: 1, resource: { buffer: bufOut } },
-          { binding: 2, resource: { buffer: posGpuBuf } }, // DIRECT Three.js VRAM buffer!
-          { binding: 3, resource: { buffer: nrmGpuBuf } }, // DIRECT Three.js VRAM buffer!
-          { binding: 4, resource: { buffer: colGpuBuf } }, // DIRECT Three.js VRAM buffer!
+          { binding: 2, resource: { buffer: bufFoam } },
+          { binding: 3, resource: { buffer: posGpuBuf } },
+          { binding: 4, resource: { buffer: nrmGpuBuf } },
+          { binding: 5, resource: { buffer: colGpuBuf } },
         ],
       });
 
-      const labAb = new ArrayBuffer(32);
-      const labDv = new DataView(labAb);
-      let windSpeed = 18.0;
-      windSlider.addEventListener("input", () => {
-        windSpeed = Number(windSlider.value);
-        windVal.textContent = String(windSpeed);
-      });
+      // Interactive UI controls
+      let windSpeed = 20.0;
+      let chopScale = 1.35;
+      const windEl = document.getElementById("wind");
+      const chopEl = document.getElementById("chop");
+      windEl.addEventListener("input", () => { windSpeed = Number(windEl.value); document.getElementById("wval").textContent = String(windSpeed); });
+      chopEl.addEventListener("input", () => { chopScale = Number(chopEl.value); document.getElementById("cval").textContent = chopScale.toFixed(2); });
+
+      const applyPreset = (key) => {
+        const p = PRESETS[key];
+        uSunDir.value.copy(p.sunDir);
+        uZenithCol.value.copy(p.zenith);
+        uHorizCol.value.copy(p.horiz);
+        uSunCol.value.copy(p.sunCol);
+        uDeepCol.value.copy(p.deep);
+        uSssCol.value.copy(p.sss);
+        ["sunset", "tropical", "moon"].forEach((k) => document.getElementById(`p-${k}`).classList.toggle("active", k === key));
+      };
+      document.getElementById("p-sunset").onclick   = () => applyPreset("sunset");
+      document.getElementById("p-tropical").onclick = () => applyPreset("tropical");
+      document.getElementById("p-moon").onclick     = () => applyPreset("moon");
 
       window.addEventListener("resize", () => {
         camera.aspect = window.innerWidth / window.innerHeight;
@@ -263,48 +555,53 @@
         renderer.setSize(window.innerWidth, window.innerHeight);
       });
 
-      let simTime = 0;
-      let frames = 0;
-      let tLast = performance.now();
+      const specAb = new ArrayBuffer(32), specDv = new DataView(specAb);
+      const brAb   = new ArrayBuffer(32), brDv   = new DataView(brAb);
+      let simTime = 0, frames = 0, tLast = performance.now();
 
       function animate() {
         requestAnimationFrame(animate);
-        simTime += 0.028;
+        simTime += 0.024;
+        uSimTime.value = simTime;
 
-        // Update Phillips ocean spectrum uniform (32 bytes!)
-        labDv.setUint32(0, N, true); labDv.setUint32(4, 0, true);
-        labDv.setFloat32(16, simTime, true);
-        labDv.setFloat32(20, windSpeed, true);
-        labDv.setFloat32(24, 0.55, true);
-        labDv.setFloat32(28, 2.2, true); // physically calibrated Phillips amplitude!
-        device.queue.writeBuffer(uLab, 0, labAb);
+        specDv.setUint32(0, N, true);
+        specDv.setFloat32(16, simTime, true);
+        specDv.setFloat32(20, windSpeed, true);
+        specDv.setFloat32(24, 0.45, true);  // wind direction
+        specDv.setFloat32(28, 120.0, true); // 120 m ocean domain
+        device.queue.writeBuffer(uSpec, 0, specAb);
 
-        // ====================================================================
-        // RULE #3: Submit wgnum 2D wgFFT + VRAM mesh write, then immediately
-        //          call renderer.render(scene, camera) on the shared device!
-        //          FIFO queue ordering guarantees zero race & ZERO CPU stalls!
-        // ====================================================================
+        brDv.setUint32(0, N, true);
+        brDv.setUint32(4, V, true);
+        brDv.setFloat32(16, TILE_SIZE, true);
+        brDv.setFloat32(20, 34.0, true);      // physical wave amplitude calibration
+        brDv.setFloat32(24, chopScale, true); // horizontal crest pinching
+        brDv.setFloat32(28, 0.975, true);     // persistent breaking-foam decay
+        device.queue.writeBuffer(uBridge, 0, brAb);
+
+        // 1. Batched 3-channel 2D Inverse wgFFT + 3D Choppy Mesh + Persistent Foam (ALL in VRAM!)
         const enc = device.createCommandEncoder();
         let p = enc.beginComputePass();
-        p.setPipeline(pipeOcean); p.setBindGroup(0, bgOcean); p.dispatchWorkgroups(N / 16, N / 16); p.end();
+        p.setPipeline(pipeSpec); p.setBindGroup(0, bgSpec); p.dispatchWorkgroups(N / 16, N / 16); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipeFft1d); p.setBindGroup(0, bgFftRow); p.dispatchWorkgroups(N); p.end();
+        p.setPipeline(pipeFft1d); p.setBindGroup(0, bgFftRow); p.dispatchWorkgroups(3 * N); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipeTrans); p.setBindGroup(0, bgTr1); p.dispatchWorkgroups(N / 32, N / 32, 1); p.end();
+        p.setPipeline(pipeTrans); p.setBindGroup(0, bgTr1); p.dispatchWorkgroups(N / 32, N / 32, 3); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipeFft1d); p.setBindGroup(0, bgFftCol); p.dispatchWorkgroups(N); p.end();
+        p.setPipeline(pipeFft1d); p.setBindGroup(0, bgFftCol); p.dispatchWorkgroups(3 * N); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipeTrans); p.setBindGroup(0, bgTr2); p.dispatchWorkgroups(N / 32, N / 32, 1); p.end();
+        p.setPipeline(pipeTrans); p.setBindGroup(0, bgTr2); p.dispatchWorkgroups(N / 32, N / 32, 3); p.end();
 
         p = enc.beginComputePass();
-        p.setPipeline(pipeBridge); p.setBindGroup(0, bgBridge); p.dispatchWorkgroups(N / 16, N / 16); p.end();
+        p.setPipeline(pipeBridge); p.setBindGroup(0, bgBridge); p.dispatchWorkgroups(Math.ceil(V / 16), Math.ceil(V / 16)); p.end();
 
         device.queue.submit([enc.finish()]);
 
+        // 2. Render 49 seamless ocean tiles + sky dome straight from shared VRAM!
         controls.update();
         renderer.render(scene, camera);
 
@@ -312,7 +609,7 @@
         const now = performance.now();
         if (now - tLast >= 500) {
           const fps = (frames * 1000) / (now - tLast);
-          stat.textContent = `ZERO-COPY VRAM · 65,536 verts · 256×256 2D wgFFT + Three.js · ${fps.toFixed(1)} FPS`;
+          stat.textContent = `ZERO-COPY 3-IFFT OCEAN · 49 seamless tiles · ${fps.toFixed(1)} FPS`;
           frames = 0; tLast = now;
         }
       }
