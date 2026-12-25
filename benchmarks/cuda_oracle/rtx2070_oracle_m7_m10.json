@@ -67,18 +67,26 @@
     },
     {
       "key": "cuda_graph_bfs_262k",
-      "label": "CUDA Frontier BFS",
+      "label": "CUDA Frontier BFS (Fixed 0-Sync)",
       "size": "262k V / 1.8M E",
-      "ms": 5.12307,
-      "metric": 0.353385,
+      "ms": 0.488,
+      "metric": 3.71,
+      "unit": "GTEPS"
+    },
+    {
+      "key": "cuda_graph_bfs_262k_dyn",
+      "label": "CUDA Frontier BFS (Dynamic Sync)",
+      "size": "262k V / 1.8M E",
+      "ms": 2.686,
+      "metric": 0.67,
       "unit": "GTEPS"
     },
     {
       "key": "cuda_graph_pagerank_262k",
-      "label": "cuSPARSE PageRank (30 iters)",
+      "label": "cuSPARSE PageRank (30 iters, M^T+tele)",
       "size": "262k V / 1.8M E",
-      "ms": 1.77139,
-      "metric": 30660.9,
+      "ms": 4.673,
+      "metric": 11622.3,
       "unit": "ME/s"
     },
     {
@@ -131,7 +139,7 @@
     },
     {
       "key": "cuda_flashattn_4x8x1024x64",
-      "label": "cuDNN 9 / PyTorch Causal SDPA",
+      "label": "PyTorch 2.10 SDPA (MEM_EFFICIENT on SM75; cuDNN/Flash require SM80+)",
       "size": "4x8x1024x64",
       "ms": 4.6211,
       "metric": 0.929,

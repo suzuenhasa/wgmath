@@ -1,138 +1,197 @@
 {
-  "timestamp": "2026-12-25T13:55:55.898Z",
+  "timestamp": "2026-12-25T14:58:08.537Z",
   "milestones": {
+    "m9_flash_attention_long": {
+      "fa2_4096": {
+        "seq": 4096,
+        "ms": 47.34976,
+        "tflops": 1.4513162629757783,
+        "relL2": 4.347072344578371e-9,
+        "vramMiB": 128,
+        "conventionalScoresMiB": 2048,
+        "pass": true
+      },
+      "fa2_8192": {
+        "seq": 8192,
+        "ms": 91.455488,
+        "tflops": 3.005592260838409,
+        "relL2": 2.1369880034972992e-9,
+        "vramMiB": 256,
+        "conventionalScoresMiB": 8192,
+        "pass": true
+      }
+    },
     "m7_wgrand": {
       "philox_bit_exact": {
         "bitDiffs": 0,
         "pass": true
       },
       "philox_uniform_64m": {
-        "ms": 1.0439599999999998,
-        "gbps": 257.1319360895054,
+        "ms": 1.048576,
+        "gbps": 256.0,
         "mean": 0.4998713319402938,
         "vari": 0.08328725347078228,
+        "validationSampleCount": 2097152,
+        "repsPerRun": 2,
         "pass": true
       },
       "philox_normal_64m": {
-        "ms": 1.1039439999999998,
-        "gbps": 243.16039219380696,
+        "ms": 1.114112,
+        "gbps": 240.94117647058823,
         "mean": -0.0008376253380932728,
         "std": 1.0000878731487655,
+        "validationSampleCount": 2097152,
+        "repsPerRun": 2,
         "pass": true
       },
       "philox_poisson_16m": {
-        "ms": 0.455632,
-        "gbps": 147.2874249394248,
+        "ms": 0.507904,
+        "gbps": 132.1290322580645,
         "mean": 7.997110366821289,
         "vari": 7.990035290156811,
+        "validationSampleCount": 1048576,
+        "repsPerRun": 4,
         "pass": true
       },
       "sobol32_16m": {
-        "ms": 0.6425493333333333,
-        "gbps": 104.44157439532529,
-        "qmc8dErr": 3.855017825649121e-05,
+        "ms": 0.6935893333333333,
+        "gbps": 96.75590551181104,
+        "scramble": true,
+        "qmc8dErr": 0.00003855017825649121,
+        "validationSampleCount": 16384,
+        "repsPerRun": 6,
         "pass": true
       }
     },
     "m8_wgtensor": {
       "permute_4d_16m": {
-        "ms": 0.33851999999999993,
-        "gbps": 396.48389460002375,
+        "ms": 0.3407872,
+        "gbps": 393.84615384615387,
         "maxErr": 0,
+        "repsPerRun": 10,
         "pass": true
       },
       "reduce_4d_df64": {
-        "ms": 0.5395306666666666,
-        "gbps": 124.38378047092783,
+        "ms": 0.520192,
+        "gbps": 129.00787401574803,
         "relErr": 5.687118529433512e-11,
+        "repsPerRun": 8,
         "pass": true
       },
       "contract_4d": {
-        "ms": 0.1503392,
-        "tflops": 0.892766011792001,
+        "ms": 0.1277952,
+        "tflops": 1.0502564102564103,
         "relL2": 0,
+        "repsPerRun": 20,
         "pass": true
       },
       "batched_qk": {
-        "ms": 0.395112,
-        "tflops": 2.0381723865638097,
-        "relL2": 1.475552931090172e-07,
+        "ms": 0.3407872,
+        "tflops": 2.3630769230769233,
+        "relL2": 1.475552931090172e-7,
+        "repsPerRun": 10,
         "pass": true
       }
     },
     "m9_wgdnn": {
       "conv2d_resnet": {
-        "ms": 1.551568,
-        "tflops": 2.3842823053839726,
-        "relL2": 5.971584165230876e-07,
+        "ms": 1.441792,
+        "tflops": 2.565818181818182,
+        "relL2": 5.971584165230876e-7,
         "pass": true
       },
       "dwconv2d": {
-        "ms": 0.518144,
-        "gbps": 99.16205533596835,
-        "maxErr": 2.0843497416933587e-07,
+        "ms": 0.606208,
+        "gbps": 84.75675675675676,
+        "maxErr": 2.0843497416933587e-7,
+        "repsPerRun": 8,
         "pass": true
       },
       "softmax": {
-        "ms": 0.086016,
-        "gbps": 390.0952380952381,
+        "ms": 0.08912896,
+        "gbps": 376.47058823529414,
         "maxErr": 4.419015353293587e-10,
+        "repsPerRun": 25,
         "pass": true
       },
       "layernorm": {
-        "ms": 0.144676,
-        "gbps": 231.92811523680498,
-        "maxErr": 9.355348651318707e-08,
+        "ms": 0.1835008,
+        "gbps": 182.85714285714286,
+        "maxErr": 9.355348651318707e-8,
+        "repsPerRun": 20,
         "pass": true
       },
       "maxpool2d": {
-        "ms": 0.060492,
-        "gbps": 265.42881703365737,
+        "ms": 0.0688128,
+        "gbps": 233.33333333333334,
         "maxErr": 0,
+        "repsPerRun": 40,
         "pass": true
       },
       "flash_attention": {
-        "ms": 2.6296479999999995,
-        "tflops": 1.6332860124244768,
-        "relL2": 2.300629084507819e-08,
+        "ms": 2.490368,
+        "tflops": 1.7246315789473687,
+        "relL2": 2.300629084507819e-8,
+        "vramMiB": 32,
+        "conventionalScoresMiB": 128,
+        "repsPerRun": 2,
         "pass": true
       }
     },
     "m10_wggraph_spatial": {
       "graph_bfs_262k": {
-        "ms": 0.483712,
-        "gteps": 3.7426237099761845,
+        "ms": 0.622592,
+        "gteps": 2.9077662417763164,
         "levels": 16,
         "mismatches": 0,
+        "repsPerRun": 8,
+        "pass": true
+      },
+      "graph_bfs_262k_dyn": {
+        "ms": 50.2,
+        "gteps": 0.03606278881036638,
+        "levels": 16,
         "pass": true
       },
       "graph_pagerank_262k": {
-        "ms": 1.6640799999999998,
-        "meps": 32636.988606317005,
-        "sumPr": 1,
+        "ms": 1.9223893333333333,
+        "meps": 28251.592462713066,
+        "sumPr": 1.0000004792154868,
+        "minPr": 0.0000022723675101588015,
+        "maxPr": 0.000004109675955987768,
+        "relL2VsFp64": 2.423416755604821e-7,
+        "stationaryL1": 8.152407481911866e-7,
+        "repsPerRun": 3,
         "pass": true
       },
       "graph_cc_tri": {
-        "ms": 0.07768,
+        "ms": 0.15204352,
         "nComps": 4,
         "triangles": 4096,
+        "repsPerRun": 25,
         "pass": true
       },
       "lbvh_build": {
-        "ms": 0.6990719999999999,
-        "mPtsPerSec": 93.74713906435962,
+        "ms": 1.47456,
+        "mPtsPerSec": 44.44444444444444,
+        "raceFreeDoubleBuffered": true,
+        "repsPerRun": 6,
         "pass": true
       },
       "lbvh_knn8": {
-        "ms": 1.9008639999999999,
-        "mQueriesPerSec": 34.47695363792465,
+        "ms": 3.530752,
+        "mQueriesPerSec": 18.561484918793504,
         "recallPct": 100,
+        "validationSampleCount": 1024,
+        "repsPerRun": 4,
         "pass": true
       },
       "spatial_pip_1m": {
-        "ms": 0.35408799999999996,
-        "mpps": 2961.3429429972216,
+        "ms": 0.4653056,
+        "mpps": 2253.5211267605637,
         "diff": 0,
+        "validationSampleCount": 2048,
+        "repsPerRun": 10,
         "pass": true
       },
       "spatial_haversine": {
