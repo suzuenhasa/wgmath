@@ -249,24 +249,37 @@ export async function requestOptimalDevice(options = {}) {
   if (!globalThis.navigator?.gpu) {
     throw new Error("WebGPU (navigator.gpu) is not available in this runtime.");
   }
-  const adapter = await navigator.gpu.requestAdapter({
+  let adapter = await navigator.gpu.requestAdapter({
     powerPreference: options.powerPreference ?? "high-performance",
   });
+  if (!adapter) adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error("Failed to acquire WebGPU adapter.");
 
   const optional = ["timestamp-query", "shader-f16", "subgroups", "float32-filterable"];
   const requiredFeatures = optional.filter((f) => adapter.features.has(f));
   const lim = adapter.limits;
-  const requiredLimits = {
-    maxBufferSize: lim.maxBufferSize,
-    maxStorageBufferBindingSize: lim.maxStorageBufferBindingSize,
-    maxComputeWorkgroupStorageSize: lim.maxComputeWorkgroupStorageSize,
-    maxComputeInvocationsPerWorkgroup: lim.maxComputeInvocationsPerWorkgroup,
-    maxComputeWorkgroupsPerDimension: lim.maxComputeWorkgroupsPerDimension,
-    maxStorageBuffersInVertexStage: lim.maxStorageBuffersInVertexStage,
-    maxStorageBuffersInFragmentStage: lim.maxStorageBuffersInFragmentStage,
-  };
-  const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
+  const limitKeys = [
+    "maxBufferSize",
+    "maxStorageBufferBindingSize",
+    "maxStorageBuffersPerShaderStage",
+    "maxBindingsPerBindGroup",
+    "maxDynamicUniformBuffersPerPipelineLayout",
+    "maxComputeWorkgroupStorageSize",
+    "maxComputeInvocationsPerWorkgroup",
+    "maxComputeWorkgroupsPerDimension",
+    "maxStorageBuffersInVertexStage",
+    "maxStorageBuffersInFragmentStage",
+  ];
+  const requiredLimits = {};
+  for (const k of limitKeys) {
+    if (typeof lim[k] === "number") requiredLimits[k] = lim[k];
+  }
+  let device;
+  try {
+    device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
+  } catch {
+    device = await adapter.requestDevice({ requiredFeatures });
+  }
   return { adapter, device, features: requiredFeatures };
 }
 
