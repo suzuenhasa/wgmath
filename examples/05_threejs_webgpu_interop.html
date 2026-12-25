@@ -414,7 +414,7 @@
       fn water_shade(
         posW: vec3<f32>,
         camPos: vec3<f32>,
-        meta: vec4<f32>,
+        surfData: vec4<f32>,
         tap0: vec4<f32>,
         tap1: vec4<f32>,
         tap2: vec4<f32>,
@@ -435,9 +435,9 @@
         let V = toCam / max(dist, 1e-4);
         let L = normalize(sunDir);
 
-        let restXZ    = meta.xy;
-        let wave_y    = meta.z;
-        let edge_fade = meta.w;
+        let restXZ    = surfData.xy;
+        let wave_y    = surfData.z;
+        let edge_fade = surfData.w;
 
         // Smooth distance-based cascade attenuation (anti-aliases far horizon while staying 4K-razor-sharp close up!)
         let f0 = edge_fade;
@@ -638,7 +638,7 @@
       waterMat.colorNode = waterShadeFn({
         posW: positionWorld,
         camPos: cameraPosition,
-        meta: metaNode,
+        surfData: metaNode,
         tap0: texture(texCasc0, uv0),
         tap1: texture(texCasc1, uv1),
         tap2: texture(texCasc2, uv2),
