@@ -2,7 +2,7 @@
 
 > **`wgBLAS` · `wgSOLVER` · `wgSPARSE` · `wgFFT` · `wgThrust` · `wgRAND` · `wgTENSOR` · `wgDNN` · `wgGRAPH` · `wgSPATIAL` · `df64`**
 >
-> **Zero-dependency, cross-vendor, pure-WGSL GPU computing toolkit (67 shaders)** — verified head-to-head on identical silicon (**RTX 2070**) against real NVIDIA `libcublas.so`, `libcusolver.so`, `libcusparse.so`, `libcufft.so`, `libcurand.so`, and **`cuDNN 9.10`**, and statically validated across **both** Chrome/Edge **Dawn/Tint** (DX12) and Rust **`wgpu` / `naga`** (Vulkan / Metal / DX12).
+> **Zero-dependency, cross-vendor, pure-WGSL GPU computing toolkit (68 shaders)** — verified head-to-head on identical silicon (**RTX 2070**) against real NVIDIA `libcublas.so`, `libcusolver.so`, `libcusparse.so`, `libcufft.so`, `libcurand.so`, and **`cuDNN 9.10`**, and statically validated across **both** Chrome/Edge **Dawn/Tint** (DX12) and Rust **`wgpu` / `naga`** (Vulkan / Metal / DX12).
 
 Built by `@suzuenhasa`.
 
@@ -61,13 +61,13 @@ All WebGPU timings report **sustained median** hardware **`timestamp-query`** la
 | **`wgDNN`** | **FlashAttention-2 (Causal, $O(N)$ VRAM)** | `4×8×1024×64` | `4.621 ms` (`0.93 TF`, PyTorch SDPA) | **`2.418 ms`** (`1.78 TFLOPS`) | **🏆 `191.1%` (1.91×)** | `relL2 = 2.30e-8` |
 | **`wgDNN`** | **DepthwiseConv2D `3×3` (SMEM Halo)** | `16×128 @ 56×56` | `0.853 ms` (`60.2 GB/s`, `cuDNN 9`) | **`0.502 ms`** (`102.4 GB/s`) | **🏆 `170.1%` (1.70×)** | `maxErr = 2.08e-7` |
 | **`wgDNN`** | **Conv2D `3×3` + Bias + ReLU (ResNet)** | `8×64→128 @ 56×56` | `1.718 ms` (`2.15 TF`, `cuDNN 9`) | **`1.333 ms`** (`2.77 TFLOPS`) | **🏆 `128.8%`** | `relL2 = 5.97e-7` |
-| **`wgDNN`** | **Online Safe Softmax (Reg-Cached)** | `4096 × 1024` | `0.095 ms` (`351.4 GB/s`, `cuDNN 9`) | **`0.104 ms`** (`323.1 GB/s`) | **`92.0%`** | `maxErr = 4.42e-10` |
-| **`wgGRAPH`** | **Frontier BFS (16 levels, 0 sync)** | `262K V / 1.8M E` | `5.123 ms` (`0.35 GTEPS`, host-sync) | **`0.487 ms`** (`3.71 GTEPS`) | **🏆 `10.5×`** | **`0` mismatches / 262,144 V** |
-| **`wgGRAPH`** | **Shiloach-Vishkin CC + Triangles + Jaccard** | `4K V / 4 comps` | `0.283 ms` (CUDA) | **`0.084 ms`** | **🏆 `336.6%` (3.37×)** | **4/4 comps, 4096/4096 tris** |
-| **`wgGRAPH`** | **PageRank `SELL-32` (30 iterations)** | `262K V / 1.8M E` | `1.771 ms` (`30.7 GE/s`, `cuSPARSE`) | **`1.809 ms`** (`30.0 GE/s`) | **`97.9%`** | `Σrank = 1.0000` |
-| **`wgSPATIAL`** | **Exact LBVH `k=8` k-NN Traversal** | `65K × 65K` 3D | `7.051 ms` (`9.3 Mq/s`, CUDA) | **`2.158 ms`** (`30.4 Mq/s`) | **🏆 `326.8%` (3.27×)** | **`100.0%` Exact Recall** |
-| **`wgSPATIAL`** | **GPU Morton + Radix + Karras LBVH** | `65,536` 3D pts | `1.719 ms` (`38.1 Mpts/s`, CUDA+Thrust) | **`0.719 ms`** (`91.2 Mpts/s`) | **🏆 `239.2%` (2.39×)** | Full GPU hierarchy built |
-| **`wgSPATIAL`** | **Point-in-Polygon (64-Vertex)** | `1,048,576 pts` | `0.557 ms` (`1,884 Mpts/s`, CUDA) | **`0.393 ms`** (`2,669 Mpts/s`) | **🏆 `141.7%` (1.42×)** | **`0` diffs** (+ Haversine `2.8 m` err) |
+| **`wgDNN`** | **Online Safe Softmax (1-Warp `vec4`)** | `4096 × 1024` | `0.095 ms` (`351.4 GB/s`, `cuDNN 9`) | **`0.086 ms`** (`390.1 GB/s`) | **🏆 `111.0%`** | `maxErr = 4.42e-10` |
+| **`wgGRAPH`** | **Frontier BFS (16 levels, 0 sync)** | `262K V / 1.8M E` | `5.123 ms` (`0.35 GTEPS`, host-sync) | **`0.484 ms`** (`3.74 GTEPS`) | **🏆 `10.6×`** | **`0` mismatches / 262,144 V** |
+| **`wgGRAPH`** | **Shiloach-Vishkin CC + Triangles + Jaccard** | `4K V / 4 comps` | `0.283 ms` (CUDA) | **`0.078 ms`** | **🏆 `364.9%` (3.65×)** | **4/4 comps, 4096/4096 tris** |
+| **`wgGRAPH`** | **PageRank `SELL-32` (30 iterations)** | `262K V / 1.8M E` | `1.771 ms` (`30.7 GE/s`, `cuSPARSE`) | **`1.664 ms`** (`32.6 GE/s`) | **🏆 `106.4%`** | `Σrank = 1.0000` |
+| **`wgSPATIAL`** | **Exact LBVH `k=8` k-NN Traversal** | `65K × 65K` 3D | `7.051 ms` (`9.3 Mq/s`, CUDA) | **`1.901 ms`** (`34.5 Mq/s`) | **🏆 `370.9%` (3.71×)** | **`100.0%` Exact Recall** |
+| **`wgSPATIAL`** | **GPU Morton + Radix + Karras LBVH** | `65,536` 3D pts | `1.719 ms` (`38.1 Mpts/s`, CUDA+Thrust) | **`0.699 ms`** (`93.7 Mpts/s`) | **🏆 `245.9%` (2.46×)** | Full GPU hierarchy built |
+| **`wgSPATIAL`** | **Point-in-Polygon (64-Vertex)** | `1,048,576 pts` | `0.557 ms` (`1,884 Mpts/s`, CUDA) | **`0.354 ms`** (`2,961 Mpts/s`) | **🏆 `157.2%` (1.57×)** | **`0` diffs** (+ Haversine `2.8 m` err) |
 
 ---
 

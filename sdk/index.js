@@ -1017,6 +1017,23 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodeSoftmax(encoder, { rows, cols, input, output, logSoftmax = false }) {
+        if ((cols & 3) === 0 && cols <= 1024) {
+          const pipe = await getPipeline("dnn", "softmax_v4", "main");
+          const u = makeUniform(new Uint32Array([rows, cols >>> 2, logSoftmax ? 1 : 0, 0]));
+          const bg = device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: u } },
+              { binding: 1, resource: { buffer: input } },
+              { binding: 2, resource: { buffer: output } },
+            ],
+          });
+          const pass = encoder.beginComputePass();
+          pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+          pass.dispatchWorkgroups(rows);
+          pass.end();
+          return u;
+        }
         const pipe = await getPipeline("dnn", "norm_softmax", "softmax_rows");
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
         dv.setUint32(0, rows, true); dv.setUint32(4, cols, true); dv.setUint32(8, logSoftmax ? 1 : 0, true);

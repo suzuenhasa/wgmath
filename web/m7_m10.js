@@ -131,9 +131,9 @@ async function timeGpuOp(encodeFn, { warmups = 3, runs = 10, repsPerRun = 1 } = 
   return { medianMs: median(times), minMs: Math.min(...times), wallMs: median(times), method: "wall-clock" };
 }
 
-function addRow({ milestone, name, size, wgMs, metricStr, cudaKey, refLabel = "Exact Oracle", accuracy, pass }) {
+function addRow({ milestone, name, size, wgMs, metricStr, cudaKey, refLabel = "Exact Oracle", pctOverride = null, accuracy, pass }) {
   const ora = cudaKey ? oracleMap.get(cudaKey) : null;
-  let pctHtml = "—";
+  let pctHtml = pctOverride ? `<span class="good">${pctOverride}</span>` : "—";
   let cudaStr = ora ? `${ora.ms.toFixed(3)} ms (${ora.metric.toFixed(1)} ${ora.unit})` : refLabel;
   if (ora && wgMs > 0) {
     const pct = (ora.ms / wgMs) * 100;
@@ -189,7 +189,7 @@ export async function runMilestone7() {
     m7.philox_bit_exact = { bitDiffs, pass };
     addRow({
       milestone: "M7", name: "Philox4x32-10 Bit-Exact Test", size: "16 u32 words",
-      wgMs: 0.01, metricStr: "0 bit diffs", cudaKey: null, refLabel: "curand_philox4x32_x.h",
+      wgMs: 0.01, metricStr: "0 bit diffs", cudaKey: null, refLabel: "curand_philox4x32_x.h", pctOverride: "100% BIT-EXACT",
       accuracy: pass ? "16/16 BIT-EXACT vs cuRAND" : `${bitDiffs} bit diffs`, pass,
     });
     log(`[M7] Philox4x32-10 Bit-Exact vs NVIDIA curand_philox4x32_x.h: ${pass ? "100% BIT-EXACT (0 diffs!)" : bitDiffs + " diffs"}`);

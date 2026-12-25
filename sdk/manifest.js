@@ -69,6 +69,7 @@ export const SHADER_MANIFEST = {
   dnn: {
     conv2d_im2col:    { path: "dnn/conv2d_im2col.wgsl",     entryPoints: ["im2col_nchw", "col2im_nchw", "conv_bias_act_nchw", "depthwise_conv2d_3x3"] },
     norm_softmax:     { path: "dnn/norm_softmax.wgsl",      entryPoints: ["softmax_rows", "softmax_backward", "layernorm_rows", "batchnorm2d_infer"] },
+    softmax_v4:       { path: "dnn/softmax_v4.wgsl",        entryPoints: ["main"] },
     pool2d:           { path: "dnn/pool2d.wgsl",            entryPoints: ["main"] },
     activation:       { path: "dnn/activation.wgsl",        entryPoints: ["main"] },
     flash_attention:  { path: "dnn/flash_attention.wgsl",   entryPoints: ["main"] },

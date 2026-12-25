@@ -92,6 +92,7 @@ pub mod tensor {
 pub mod dnn {
     pub const CONV2D_IM2COL: &str = include_str!("../../shaders/dnn/conv2d_im2col.wgsl");
     pub const NORM_SOFTMAX: &str = include_str!("../../shaders/dnn/norm_softmax.wgsl");
+    pub const SOFTMAX_V4: &str = include_str!("../../shaders/dnn/softmax_v4.wgsl");
     pub const POOL2D: &str = include_str!("../../shaders/dnn/pool2d.wgsl");
     pub const ACTIVATION: &str = include_str!("../../shaders/dnn/activation.wgsl");
     pub const FLASH_ATTENTION: &str = include_str!("../../shaders/dnn/flash_attention.wgsl");
@@ -319,6 +320,7 @@ mod tests {
             ("tensor/batched_sgemm", tensor::BATCHED_SGEMM),
             ("dnn/conv2d_im2col", dnn::CONV2D_IM2COL),
             ("dnn/norm_softmax", dnn::NORM_SOFTMAX),
+            ("dnn/softmax_v4", dnn::SOFTMAX_V4),
             ("dnn/pool2d", dnn::POOL2D),
             ("dnn/activation", dnn::ACTIVATION),
             ("dnn/flash_attention", dnn::FLASH_ATTENTION),
