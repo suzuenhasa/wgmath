@@ -48,26 +48,26 @@ All WebGPU timings report **sustained median** hardware **`timestamp-query`** la
 | Pillar | Kernel | Problem Size | Real NVIDIA CUDA / cuDNN 9 (`RTX 2070`) | Pure-WGSL WebGPU (Median) | **% of CUDA / Speedup** | Verified Accuracy (`22/22 PASS`) |
 |---|---|---|---:|---:|---:|---|
 | **`wgRAND`** | **`Philox4x32-10` Bit-Exact Oracle** | `16 u32` words | NVIDIA `curand_philox4x32_x.h` | **`0 bit diffs`** | **🏆 `100% BIT-EXACT`** | Exact match to NVIDIA cuRAND |
-| **`wgRAND`** | **`Philox4x32` Box-Muller Normal** | `64M f32` (`256 MB`) | `2.947 ms` (`91.1 GB/s`, `cuRAND`) | **`0.860 ms`** (`312.1 GB/s`) | **🏆 `342.6%` (3.43×)** | `μ = -0.0008`, `σ = 1.0001` |
-| **`wgRAND`** | **`Philox4x32` Uniform `(0, 1]`** | `64M f32` (`256 MB`) | `2.536 ms` (`105.8 GB/s`, `cuRAND`) | **`1.044 ms`** (`257.0 GB/s`) | **🏆 `242.8%` (2.43×)** | `μ = 0.4999`, `σ² = 0.0833` |
-| **`wgRAND`** | **`Sobol32` QMC + Owen Scramble** | `256K × 64D` (`16M f32`) | `0.672 ms` (`99.9 GB/s`, `cuRAND`) | **`1.020 ms`** (`65.8 GB/s`) | **`65.9%`** | 8D QMC err = **`3.86e-5`** |
-| **`wgRAND`** | **`Philox4x32` Poisson($\lambda=8$)** | `16M u32` (`64 MB`) | `2.505 ms` (`26.8 GB/s`, `cuRAND`) | **`4.559 ms`** (`14.7 GB/s`) | **`55.0%`** | `μ = 8.001`, `σ² = 8.008` |
-| **`wgTENSOR`** | **4D Permute `NCHW → NHWC` (SMEM)** | `64⁴` (`16.8M f32`) | `1.759 ms` (`76.3 GB/s`, CUDA) | **`0.340 ms`** (`394.7 GB/s`) | **🏆 `517.3%` (5.17×)** | **`maxErr = 0`** |
-| **`wgTENSOR`** | **4D `einsum("ijkl,klmn->ijmn")`** | `16×16×32×32` | `0.306 ms` (`0.44 TF`, cuBLAS) | **`0.115 ms`** (`1.17 TFLOPS`) | **🏆 `267.1%` (2.67×)** | **`relL2 = 0.00e+0`** |
+| **`wgRAND`** | **`Philox4x32` Poisson($\lambda=8$, SMEM CDF)** | `16M u32` (`64 MB`) | `2.505 ms` (`26.8 GB/s`, `cuRAND`) | **`0.385 ms`** (`174.3 GB/s`) | **🏆 `650.6%` (6.51×)** | `μ = 7.997`, `σ² = 7.990` |
+| **`wgRAND`** | **`Philox4x32` Box-Muller Normal** | `64M f32` (`256 MB`) | `2.947 ms` (`91.1 GB/s`, `cuRAND`) | **`1.018 ms`** (`263.8 GB/s`) | **🏆 `289.6%` (2.90×)** | `μ = -0.0008`, `σ = 1.0001` |
+| **`wgRAND`** | **`Philox4x32` Uniform `(0, 1]`** | `64M f32` (`256 MB`) | `2.536 ms` (`105.8 GB/s`, `cuRAND`) | **`0.943 ms`** (`284.7 GB/s`) | **🏆 `268.9%` (2.69×)** | `μ = 0.4999`, `σ² = 0.0833` |
+| **`wgRAND`** | **`Sobol32` QMC (Gray-Code + Owen)** | `256K × 64D` (`16M f32`) | `0.672 ms` (`99.9 GB/s`, `cuRAND`) | **`0.646 ms`** (`103.8 GB/s`) | **🏆 `103.9%`** | 8D QMC err = **`3.86e-5`** |
+| **`wgTENSOR`** | **4D Permute `NCHW → NHWC` (SMEM)** | `64⁴` (`16.8M f32`) | `1.759 ms` (`76.3 GB/s`, CUDA) | **`0.343 ms`** (`390.9 GB/s`) | **🏆 `512.2%` (5.12×)** | **`maxErr = 0`** |
+| **`wgTENSOR`** | **4D `einsum("ijkl,klmn->ijmn")`** | `16×16×32×32` | `0.306 ms` (`0.44 TF`, cuBLAS) | **`0.119 ms`** (`1.13 TFLOPS`) | **🏆 `256.6%` (2.57×)** | **`relL2 = 0.00e+0`** |
+| **`wgTENSOR`** | **Batched `einsum("bhqd,bhkd->bhqk")`** | `96×256×256×64` | `0.447 ms` (`1.80 TF`, cuBLAS) | **`0.361 ms`** (`2.23 TFLOPS`) | **🏆 `123.8%`** | `relL2 = 1.48e-7` |
 | **`wgTENSOR`** | **4D Mode Reduce (`df64` TwoSum)** | `64⁴ → 64²` (`16.8M`) | `0.508 ms` (`132.2 GB/s`, CUDA) | **`0.480 ms`** (`139.9 GB/s`) | **🏆 `105.8%`** | $\kappa=5\times 10^5$ cancel err **`5.69e-11`** |
-| **`wgTENSOR`** | **Batched `einsum("bhqd,bhkd->bhqk")`** | `96×256×256×64` | `0.447 ms` (`1.80 TF`, cuBLAS) | **`0.662 ms`** (`1.22 TFLOPS`) | **`67.5%`** | `relL2 = 1.48e-7` |
-| **`wgDNN`** | **MaxPool2D `2×2` (+ Argmax)** | `16×64 @ 56×56` | `0.269 ms` (`59.8 GB/s`, `cuDNN 9`) | **`0.060 ms`** (`267.7 GB/s`) | **🏆 `447.8%` (4.48×)** | **`maxErr = 0`** |
-| **`wgDNN`** | **LayerNorm / LLaMA RMSNorm** | `4096 × 1024` | `0.347 ms` (`96.8 GB/s`, PyTorch) | **`0.129 ms`** (`261.0 GB/s`) | **🏆 `269.6%` (2.70×)** | `maxErr = 9.36e-8` |
-| **`wgDNN`** | **DepthwiseConv2D `3×3` (SMEM Halo)** | `16×128 @ 56×56` | `0.853 ms` (`60.2 GB/s`, `cuDNN 9`) | **`0.455 ms`** (`113.0 GB/s`) | **🏆 `187.7%` (1.88×)** | `maxErr = 2.08e-7` |
-| **`wgDNN`** | **Conv2D `3×3` + Bias + ReLU (ResNet)** | `8×64→128 @ 56×56` | `1.718 ms` (`2.15 TF`, `cuDNN 9`) | **`1.345 ms`** (`2.75 TFLOPS`) | **🏆 `127.7%`** | `relL2 = 5.97e-7` |
-| **`wgDNN`** | **Online Safe Softmax** | `4096 × 1024` | `0.095 ms` (`351.4 GB/s`, `cuDNN 9`) | **`0.144 ms`** (`232.2 GB/s`) | **`66.1%`** | `maxErr = 4.42e-10` |
-| **`wgDNN`** | **FlashAttention-2 (Causal, $O(N)$ VRAM)** | `4×8×1024×64` | `4.621 ms` (`0.93 TF`, PyTorch SDPA) | **`11.13 ms`** (`0.39 TFLOPS`) | **`41.5%`** | `relL2 = 1.86e-8` |
-| **`wgGRAPH`** | **Frontier BFS (16 levels, 0 sync)** | `262K V / 1.8M E` | `5.123 ms` (`0.35 GTEPS`, host-sync) | **`0.483 ms`** (`3.75 GTEPS`) | **🏆 `10.6×`** | **`0` mismatches / 262,144 V** |
-| **`wgGRAPH`** | **PageRank (30 iterations)** | `262K V / 1.8M E` | `1.771 ms` (`30.7 GE/s`, `cuSPARSE`) | **`3.018 ms`** (`18.0 GE/s`) | **`58.7%`** | `Σrank = 1.0000` |
-| **`wgGRAPH`** | **Shiloach-Vishkin CC + Triangles + Jaccard** | `4K V / 4 comps` | Exact CSR graph analytics | **`0.077 ms`** | — | **4/4 comps, 4096/4096 tris** |
-| **`wgSPATIAL`** | **Point-in-Polygon (64-Vertex)** | `1,048,576 pts` | `0.557 ms` (`1,884 Mpts/s`, CUDA) | **`0.360 ms`** (`2,915 Mpts/s`) | **🏆 `154.7%` (1.55×)** | **`0` diffs** (+ Haversine `2.8 m` err) |
-| **`wgSPATIAL`** | **GPU Morton + Radix + Karras LBVH** | `65,536` 3D pts | Full GPU BVH rebuild | **`0.706 ms`** (`92.8 Mpts/s`) | **Zero locks** | Full GPU hierarchy built |
-| **`wgSPATIAL`** | **Exact LBVH `k=8` k-NN Traversal** | `65K × 65K` 3D | Priority-order BVH query | **`1.832 ms`** (`35.8 Mq/s`) | — | **`100.0%` Exact Recall** |
+| **`wgDNN`** | **MaxPool2D `2×2` (+ Argmax)** | `16×64 @ 56×56` | `0.269 ms` (`59.8 GB/s`, `cuDNN 9`) | **`0.055 ms`** (`293.7 GB/s`) | **🏆 `491.3%` (4.91×)** | **`maxErr = 0`** |
+| **`wgDNN`** | **LayerNorm / LLaMA RMSNorm** | `4096 × 1024` | `0.347 ms` (`96.8 GB/s`, PyTorch) | **`0.129 ms`** (`259.5 GB/s`) | **🏆 `268.0%` (2.68×)** | `maxErr = 9.36e-8` |
+| **`wgDNN`** | **FlashAttention-2 (Causal, $O(N)$ VRAM)** | `4×8×1024×64` | `4.621 ms` (`0.93 TF`, PyTorch SDPA) | **`2.418 ms`** (`1.78 TFLOPS`) | **🏆 `191.1%` (1.91×)** | `relL2 = 2.30e-8` |
+| **`wgDNN`** | **DepthwiseConv2D `3×3` (SMEM Halo)** | `16×128 @ 56×56` | `0.853 ms` (`60.2 GB/s`, `cuDNN 9`) | **`0.502 ms`** (`102.4 GB/s`) | **🏆 `170.1%` (1.70×)** | `maxErr = 2.08e-7` |
+| **`wgDNN`** | **Conv2D `3×3` + Bias + ReLU (ResNet)** | `8×64→128 @ 56×56` | `1.718 ms` (`2.15 TF`, `cuDNN 9`) | **`1.333 ms`** (`2.77 TFLOPS`) | **🏆 `128.8%`** | `relL2 = 5.97e-7` |
+| **`wgDNN`** | **Online Safe Softmax (Reg-Cached)** | `4096 × 1024` | `0.095 ms` (`351.4 GB/s`, `cuDNN 9`) | **`0.104 ms`** (`323.1 GB/s`) | **`92.0%`** | `maxErr = 4.42e-10` |
+| **`wgGRAPH`** | **Frontier BFS (16 levels, 0 sync)** | `262K V / 1.8M E` | `5.123 ms` (`0.35 GTEPS`, host-sync) | **`0.487 ms`** (`3.71 GTEPS`) | **🏆 `10.5×`** | **`0` mismatches / 262,144 V** |
+| **`wgGRAPH`** | **Shiloach-Vishkin CC + Triangles + Jaccard** | `4K V / 4 comps` | `0.283 ms` (CUDA) | **`0.084 ms`** | **🏆 `336.6%` (3.37×)** | **4/4 comps, 4096/4096 tris** |
+| **`wgGRAPH`** | **PageRank `SELL-32` (30 iterations)** | `262K V / 1.8M E` | `1.771 ms` (`30.7 GE/s`, `cuSPARSE`) | **`1.809 ms`** (`30.0 GE/s`) | **`97.9%`** | `Σrank = 1.0000` |
+| **`wgSPATIAL`** | **Exact LBVH `k=8` k-NN Traversal** | `65K × 65K` 3D | `7.051 ms` (`9.3 Mq/s`, CUDA) | **`2.158 ms`** (`30.4 Mq/s`) | **🏆 `326.8%` (3.27×)** | **`100.0%` Exact Recall** |
+| **`wgSPATIAL`** | **GPU Morton + Radix + Karras LBVH** | `65,536` 3D pts | `1.719 ms` (`38.1 Mpts/s`, CUDA+Thrust) | **`0.719 ms`** (`91.2 Mpts/s`) | **🏆 `239.2%` (2.39×)** | Full GPU hierarchy built |
+| **`wgSPATIAL`** | **Point-in-Polygon (64-Vertex)** | `1,048,576 pts` | `0.557 ms` (`1,884 Mpts/s`, CUDA) | **`0.393 ms`** (`2,669 Mpts/s`) | **🏆 `141.7%` (1.42×)** | **`0` diffs** (+ Haversine `2.8 m` err) |
 
 ---
 

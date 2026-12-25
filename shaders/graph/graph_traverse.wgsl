@@ -85,8 +85,7 @@ fn sssp_relax_step(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 }
 
-// 3. Pull-based PageRank iteration (CSR holds incoming edges weighted by 1/out_deg[u],
-//    or symmetric normalized adjacency for undirected graphs!)
+// 3A. Pull-based PageRank iteration (CSR holds incoming edges weighted by 1/out_deg[u])
 @compute @workgroup_size(256)
 fn pagerank_pull_step(@builtin(global_invocation_id) gid: vec3<u32>) {
   let v = gid.x;
@@ -96,6 +95,23 @@ fn pagerank_pull_step(@builtin(global_invocation_id) gid: vec3<u32>) {
   var acc = 0.0;
   for (var e = start; e < end; e = e + 1u) {
     acc = fma(edge_w[e], rank_in[col_ind[e]], acc);
+  }
+  rank_out[v] = gp.base_rank + gp.alpha * acc;
+}
+
+// 3B. Warp-Coalesced SELL-32 PageRank iteration (row_ptr = slice_off, col_ind = sell_col, edge_w = sell_val!)
+@compute @workgroup_size(256)
+fn pagerank_sell32_step(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let v = gid.x;
+  if (v >= gp.n_verts) { return; }
+  let slice = v >> 5u;
+  let lane = v & 31u;
+  let k0 = row_ptr[slice];
+  let k1 = row_ptr[slice + 1u];
+  var acc = 0.0;
+  for (var k = k0; k < k1; k = k + 1u) {
+    let idx = (k << 5u) + lane;
+    acc = fma(edge_w[idx], rank_in[col_ind[idx]], acc);
   }
   rank_out[v] = gp.base_rank + gp.alpha * acc;
 }

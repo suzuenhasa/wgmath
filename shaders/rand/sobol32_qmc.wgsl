@@ -1,10 +1,12 @@
 // ============================================================================
 // wgRAND — Sobol32 & Owen-Scrambled Sobol32 Quasi-Monte Carlo (cuRAND Parity!)
 //
-// Direct O(1) Gray-code Sobol sequence generator up to 64 dimensions using
-// Joe & Kuo (2010) direction numbers uploaded in `dir_table[dim * 32 + bit]`,
-// plus optional Laine-Karras (2020) Owen scrambling and Acklam inverse-normal
-// transform for QMC Gaussian integration!
+// Ultra-fast incremental Gray-code Sobol generator up to 64 dimensions:
+//   - Caches the active dimension's 32 Joe & Kuo (2010) direction numbers in SMEM
+//   - Each thread generates 8 coalesced points (stride 256) using O(1) incremental
+//     Gray-code delta XOR (just 1-2 hardware `countTrailingZeros` XORs per point!)
+//   - Optional Laine-Karras (2020) Owen scrambling via hardware `reverseBits()`
+//   - Optional Acklam inverse-normal CDF Phi^-1(u) for QMC Gaussian integration
 // ============================================================================
 
 struct SobolParams {
@@ -20,26 +22,19 @@ struct SobolParams {
 
 @group(0) @binding(0) var<uniform> sp: SobolParams;
 @group(0) @binding(1) var<storage, read> dir_table: array<u32>; // [dims * 32]
-@group(0) @binding(2) var<storage, read_write> out_qmc: array<f32>; // [n_points * dims] (point-major)
+@group(0) @binding(2) var<storage, read_write> out_qmc: array<f32>; // [dims * n_points] (dim-major)
 
-fn reverse_bits32(x_in: u32) -> u32 {
-  var x = x_in;
-  x = ((x & 0x55555555u) << 1u) | ((x & 0xAAAAAAAAu) >> 1u);
-  x = ((x & 0x33333333u) << 2u) | ((x & 0xCCCCCCCCu) >> 2u);
-  x = ((x & 0x0F0F0F0Fu) << 4u) | ((x & 0xF0F0F0F0u) >> 4u);
-  x = ((x & 0x00FF00FFu) << 8u) | ((x & 0xFF00FF00u) >> 8u);
-  return (x << 16u) | (x >> 16u);
-}
+var<workgroup> sm_dir: array<u32, 32>;
 
-// Laine & Karras (2020) fast nested Owen scramble in pure u32!
+// Laine & Karras (2020) fast nested Owen scramble using hardware reverseBits()!
 fn owen_scramble(x_in: u32, seed: u32) -> u32 {
-  var x = reverse_bits32(x_in);
+  var x = reverseBits(x_in);
   x = x + seed;
   x = x ^ (x * 0x6c50b47cu);
   x = x ^ (x * 0xb82f1e52u);
   x = x ^ (x * 0xc7afe638u);
   x = x ^ (x * 0x8d22f6e6u);
-  return reverse_bits32(x);
+  return reverseBits(x);
 }
 
 // Acklam rational inverse-normal CDF Phi^-1(p), max abs error < 1.2e-7 in f32
@@ -86,33 +81,57 @@ fn inv_norm_cdf(p_in: f32) -> f32 {
          (((((b1 * r + b2) * r + b3) * r + b4) * r + b5) * r + 1.0);
 }
 
+// 2D dispatch: (ceil(n_points / 2048), dims, 1), 256 threads x 8 coalesced points/thread!
 @compute @workgroup_size(256)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>) {
-  let total = sp.n_points * sp.dims;
-  let stride = nwg.x * 256u;
-  for (var tid = gid.x; tid < total; tid = tid + stride) {
-    let dim = tid / sp.n_points;
-    let pt  = tid - dim * sp.n_points;
-    let idx = pt + sp.offset;
-    var g = idx ^ (idx >> 1u);
+fn main(
+  @builtin(workgroup_id) wgid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>
+) {
+  let dim = wgid.y;
+  if (dim >= sp.dims) { return; }
 
-    var v: u32 = 0u;
-    let base = dim * 32u;
-    var bit: u32 = 0u;
-    loop {
-      if (g == 0u || bit >= 32u) { break; }
-      if ((g & 1u) != 0u) {
-        v = v ^ dir_table[base + bit];
+  if (lid.x < 32u) {
+    sm_dir[lid.x] = dir_table[dim * 32u + lid.x];
+  }
+  workgroupBarrier();
+
+  let dim_base = dim * sp.n_points;
+  let scram_key = sp.scramble_seed ^ (dim * 0x9E3779B9u + 0x85EBCA6Bu);
+  let do_scram = sp.do_scramble != 0u;
+  let do_norm = sp.do_normal != 0u;
+
+  let pt0 = wgid.x * 2048u + lid.x;
+  if (pt0 >= sp.n_points) { return; }
+
+  // Initial point via Kernighan bit-clear (~6 iterations avg instead of 32!)
+  var idx = pt0 + sp.offset;
+  var g_prev = idx ^ (idx >> 1u);
+  var v: u32 = 0u;
+  var g = g_prev;
+  loop {
+    if (g == 0u) { break; }
+    v = v ^ sm_dir[countTrailingZeros(g)];
+    g = g & (g - 1u);
+  }
+
+  // Emit 8 fully-coalesced points: each step +256 flips only 1-2 Gray-code bits!
+  for (var k: u32 = 0u; k < 8u; k = k + 1u) {
+    let pt = pt0 + k * 256u;
+    if (pt >= sp.n_points) { break; }
+    if (k > 0u) {
+      idx = idx + 256u;
+      let g_curr = idx ^ (idx >> 1u);
+      var delta = g_curr ^ g_prev;
+      g_prev = g_curr;
+      loop {
+        if (delta == 0u) { break; }
+        v = v ^ sm_dir[countTrailingZeros(delta)];
+        delta = delta & (delta - 1u);
       }
-      g = g >> 1u;
-      bit = bit + 1u;
     }
 
-    if (sp.do_scramble != 0u) {
-      v = owen_scramble(v, sp.scramble_seed ^ (dim * 0x9E3779B9u + 0x85EBCA6Bu));
-    }
-
-    let u = (f32(v) + 0.5) * 2.3283064365386963e-10;
-    out_qmc[tid] = select(u, inv_norm_cdf(u), sp.do_normal != 0u);
+    let vs = select(v, owen_scramble(v, scram_key), do_scram);
+    let u = (f32(vs) + 0.5) * 2.3283064365386963e-10;
+    out_qmc[dim_base + pt] = select(u, inv_norm_cdf(u), do_norm);
   }
 }

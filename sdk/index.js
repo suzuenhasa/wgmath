@@ -787,7 +787,7 @@ export function createWgNum(device, options = {}) {
         });
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg);
-        pass.dispatchWorkgroups(Math.min(32768, Math.ceil((nPoints * dims) / 256)));
+        pass.dispatchWorkgroups(Math.ceil(nPoints / 2048), dims, 1);
         pass.end();
         return u;
       },
@@ -1119,7 +1119,7 @@ export function createWgNum(device, options = {}) {
         });
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg);
-        pass.dispatchWorkgroups(Math.ceil(seqQ / 16), 1, batchHeads);
+        pass.dispatchWorkgroups(Math.ceil(seqQ / 64), 1, batchHeads);
         pass.end();
         return u;
       },
@@ -1174,6 +1174,22 @@ export function createWgNum(device, options = {}) {
           entries: [
             { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: rowPtr } },
             { binding: 2, resource: { buffer: colInd } }, { binding: 3, resource: { buffer: edgeW } },
+            { binding: 7, resource: { buffer: rankIn } }, { binding: 8, resource: { buffer: rankOut } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nVerts / 256)); pass.end();
+        return u;
+      },
+
+      async encodePageRankSell32Step(encoder, { nVerts, alpha = 0.85, sliceOff, sellCol, sellVal, rankIn, rankOut }) {
+        const pipe = await getPipeline("graph", "graph_traverse", "pagerank_sell32_step");
+        const u = this._packG({ nVerts, alpha });
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: sliceOff } },
+            { binding: 2, resource: { buffer: sellCol } }, { binding: 3, resource: { buffer: sellVal } },
             { binding: 7, resource: { buffer: rankIn } }, { binding: 8, resource: { buffer: rankOut } },
           ],
         });

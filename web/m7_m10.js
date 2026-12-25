@@ -11,6 +11,7 @@ import {
   createWgNum,
   buildSobol32DirectionTable,
   parseEinsumPlan,
+  csrToSell32,
 } from "/sdk/index.js";
 
 const $ = (id) => document.getElementById(id);
@@ -130,10 +131,10 @@ async function timeGpuOp(encodeFn, { warmups = 3, runs = 10, repsPerRun = 1 } = 
   return { medianMs: median(times), minMs: Math.min(...times), wallMs: median(times), method: "wall-clock" };
 }
 
-function addRow({ milestone, name, size, wgMs, metricStr, cudaKey, accuracy, pass }) {
+function addRow({ milestone, name, size, wgMs, metricStr, cudaKey, refLabel = "Exact Oracle", accuracy, pass }) {
   const ora = cudaKey ? oracleMap.get(cudaKey) : null;
   let pctHtml = "—";
-  let cudaStr = ora ? `${ora.ms.toFixed(3)} ms (${ora.metric.toFixed(1)} ${ora.unit})` : "CPU / Ref";
+  let cudaStr = ora ? `${ora.ms.toFixed(3)} ms (${ora.metric.toFixed(1)} ${ora.unit})` : refLabel;
   if (ora && wgMs > 0) {
     const pct = (ora.ms / wgMs) * 100;
     const cls = pct >= 90 ? "good" : pct >= 45 ? "accent" : "warn";
@@ -188,7 +189,7 @@ export async function runMilestone7() {
     m7.philox_bit_exact = { bitDiffs, pass };
     addRow({
       milestone: "M7", name: "Philox4x32-10 Bit-Exact Test", size: "16 u32 words",
-      wgMs: 0.01, metricStr: "0 bit diffs", cudaKey: null,
+      wgMs: 0.01, metricStr: "0 bit diffs", cudaKey: null, refLabel: "curand_philox4x32_x.h",
       accuracy: pass ? "16/16 BIT-EXACT vs cuRAND" : `${bitDiffs} bit diffs`, pass,
     });
     log(`[M7] Philox4x32-10 Bit-Exact vs NVIDIA curand_philox4x32_x.h: ${pass ? "100% BIT-EXACT (0 diffs!)" : bitDiffs + " diffs"}`);
@@ -781,8 +782,13 @@ export async function runMilestone10() {
     log(`[M10] wgGRAPH BFS 262K (${maxLvl + 1} lvl): ${t.medianMs.toFixed(3)} ms (${gteps.toFixed(2)} GTEPS), mismatches=${mismatches}`);
   }
 
-  // 10.2 PageRank (30 iterations on 262K nodes / 1.8M edges)
+  // 10.2 PageRank (30 iterations on 262K nodes / 1.8M edges via warp-coalesced SELL-32!)
   {
+    const sell = csrToSell32(N, rowPtr, colInd, edgeW);
+    const dSliceOff = uploadBuf(sell.sliceOff);
+    const dSellCol = uploadBuf(sell.sellCol);
+    const dSellVal = uploadBuf(sell.sellVal);
+
     const hInit = new Float32Array(N).fill(1.0 / N);
     const dInitPr = uploadBuf(hInit, GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
     const dR0 = device.createBuffer({ size: N * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
@@ -792,8 +798,8 @@ export async function runMilestone10() {
       enc.copyBufferToBuffer(dInitPr, 0, dR0, 0, N * 4);
       const unis = [];
       for (let it = 0; it < 30; it++) {
-        unis.push(await wg.graph.encodePageRankStep(enc, {
-          nVerts: N, alpha: 0.85, rowPtr: dRow, colInd: dCol, edgeW: dW,
+        unis.push(await wg.graph.encodePageRankSell32Step(enc, {
+          nVerts: N, alpha: 0.85, sliceOff: dSliceOff, sellCol: dSellCol, sellVal: dSellVal,
           rankIn: (it & 1) ? dR1 : dR0, rankOut: (it & 1) ? dR0 : dR1,
         }));
       }
@@ -801,17 +807,17 @@ export async function runMilestone10() {
     }, { warmups: 2, runs: 8 });
     const meps = (30 * nnz / (t.medianMs * 1e-3)) / 1e6;
     const gpuPr = await readBuf(dR0, N * 4, Float32Array);
-    dInitPr.destroy(); dR0.destroy(); dR1.destroy();
+    dSliceOff.destroy(); dSellCol.destroy(); dSellVal.destroy(); dInitPr.destroy(); dR0.destroy(); dR1.destroy();
 
     let sumPr = 0; for (let i = 0; i < N; i++) sumPr += gpuPr[i];
     const pass = Number.isFinite(sumPr) && sumPr > 0.85 && sumPr < 1.15;
     m10.graph_pagerank_262k = { ms: t.medianMs, meps, sumPr, pass };
     addRow({
-      milestone: "M10", name: "wgGRAPH PageRank (30 iters)", size: "262K V / 1.8M E",
+      milestone: "M10", name: "wgGRAPH PageRank SELL-32 (30 iters)", size: "262K V / 1.8M E",
       wgMs: t.medianMs, metricStr: `${(meps / 1000).toFixed(1)} GE/s`, cudaKey: "cuda_graph_pagerank_262k",
       accuracy: `Σrank=${sumPr.toFixed(4)}`, pass,
     });
-    log(`[M10] wgGRAPH PageRank 262K (30 iters): ${t.medianMs.toFixed(3)} ms, sum=${sumPr.toFixed(4)}`);
+    log(`[M10] wgGRAPH PageRank SELL-32 262K (30 iters): ${t.medianMs.toFixed(3)} ms, sum=${sumPr.toFixed(4)}`);
   }
 
   // 10.3 Shiloach-Vishkin Connected Components + Exact Triangle Counting & Jaccard (on 4096-node multi-component test!)
@@ -859,7 +865,7 @@ export async function runMilestone10() {
     m10.graph_cc_tri = { ms: t.medianMs, nComps, triangles: triOut[0], pass };
     addRow({
       milestone: "M10", name: "wgGRAPH CC + Triangles + Jaccard", size: "4K V / 4 comps",
-      wgMs: t.medianMs, metricStr: `${triOut[0]} tris`, cudaKey: null,
+      wgMs: t.medianMs, metricStr: `${triOut[0]} tris`, cudaKey: "cuda_graph_cc_tri",
       accuracy: `comps=${nComps}/4, tri=${triOut[0]}/4096`, pass,
     });
     log(`[M10] wgGRAPH CC + Triangles: ${t.medianMs.toFixed(3)} ms, comps=${nComps} (exp 4), triangles=${triOut[0]} (exp 4096)`);
@@ -1012,12 +1018,12 @@ export async function runMilestone10() {
     m10.lbvh_knn8 = { ms: tKnn.medianMs, mQueriesPerSec: (nPts / (tKnn.medianMs * 1e-3)) / 1e6, recallPct: recall, pass: passKnn };
     addRow({
       milestone: "M10", name: "wgSPATIAL Morton+Radix+Karras LBVH", size: "65,536 3D pts",
-      wgMs: tBuild.medianMs, metricStr: `${m10.lbvh_build.mPtsPerSec.toFixed(1)} Mpts/s`, cudaKey: null,
+      wgMs: tBuild.medianMs, metricStr: `${m10.lbvh_build.mPtsPerSec.toFixed(1)} Mpts/s`, cudaKey: "cuda_spatial_lbvh_build",
       accuracy: "Full GPU Hierarchy Built", pass: true,
     });
     addRow({
       milestone: "M10", name: "wgSPATIAL Exact LBVH k-NN (k=8)", size: "65K × 65K 3D",
-      wgMs: tKnn.medianMs, metricStr: `${m10.lbvh_knn8.mQueriesPerSec.toFixed(1)} Mq/s`, cudaKey: null,
+      wgMs: tKnn.medianMs, metricStr: `${m10.lbvh_knn8.mQueriesPerSec.toFixed(1)} Mq/s`, cudaKey: "cuda_spatial_lbvh_knn8",
       accuracy: `Recall=${recall.toFixed(1)}% (${exactMatches}/${totalChecks})`, pass: passKnn,
     });
     log(`[M10] wgSPATIAL LBVH Build (65K 3D): ${tBuild.medianMs.toFixed(3)} ms | Exact k=8 k-NN: ${tKnn.medianMs.toFixed(3)} ms (Recall ${recall.toFixed(1)}%)`);

@@ -30,6 +30,7 @@ var<workgroup> sm_a: array<f32, 256>;
 var<workgroup> sm_b: array<f32, 256>;
 
 // 1. Online Safe Softmax / LogSoftmax (1 workgroup of 256 threads per row!)
+//    Fast register-cached path for cols <= 1024: ONLY 1 global VRAM read & 1 exp() per element!
 @compute @workgroup_size(256)
 fn softmax_rows(
   @builtin(workgroup_id) wgid: vec3<u32>,
@@ -40,7 +41,65 @@ fn softmax_rows(
   let tid = lid.x;
   let base = row * np.cols;
 
-  // Pass 1: parallel max
+  if (np.cols <= 1024u) {
+    let c0 = tid;
+    let c1 = tid + 256u;
+    let c2 = tid + 512u;
+    let c3 = tid + 768u;
+    let m0 = c0 < np.cols;
+    let m1 = c1 < np.cols;
+    let m2 = c2 < np.cols;
+    let m3 = c3 < np.cols;
+
+    let x0 = select(-3.402823e38, x_in[base + c0], m0);
+    let x1 = select(-3.402823e38, x_in[base + c1], m1);
+    let x2 = select(-3.402823e38, x_in[base + c2], m2);
+    let x3 = select(-3.402823e38, x_in[base + c3], m3);
+
+    sm_a[tid] = max(max(x0, x1), max(x2, x3));
+    workgroupBarrier();
+    var stride = 128u;
+    loop {
+      if (stride == 0u) { break; }
+      if (tid < stride) { sm_a[tid] = max(sm_a[tid], sm_a[tid + stride]); }
+      workgroupBarrier();
+      stride = stride >> 1u;
+    }
+    let row_max = sm_a[0];
+
+    let e0 = select(0.0, exp(x0 - row_max), m0);
+    let e1 = select(0.0, exp(x1 - row_max), m1);
+    let e2 = select(0.0, exp(x2 - row_max), m2);
+    let e3 = select(0.0, exp(x3 - row_max), m3);
+
+    sm_b[tid] = (e0 + e1) + (e2 + e3);
+    workgroupBarrier();
+    stride = 128u;
+    loop {
+      if (stride == 0u) { break; }
+      if (tid < stride) { sm_b[tid] = sm_b[tid] + sm_b[tid + stride]; }
+      workgroupBarrier();
+      stride = stride >> 1u;
+    }
+    let row_sum = max(sm_b[0], 1e-30);
+    let inv_sum = 1.0 / row_sum;
+    let log_sum = log(row_sum);
+
+    if (np.mode == 0u) {
+      if (m0) { y_out[base + c0] = e0 * inv_sum; }
+      if (m1) { y_out[base + c1] = e1 * inv_sum; }
+      if (m2) { y_out[base + c2] = e2 * inv_sum; }
+      if (m3) { y_out[base + c3] = e3 * inv_sum; }
+    } else {
+      if (m0) { y_out[base + c0] = (x0 - row_max) - log_sum; }
+      if (m1) { y_out[base + c1] = (x1 - row_max) - log_sum; }
+      if (m2) { y_out[base + c2] = (x2 - row_max) - log_sum; }
+      if (m3) { y_out[base + c3] = (x3 - row_max) - log_sum; }
+    }
+    return;
+  }
+
+  // General arbitrary-width path for cols > 1024
   var local_max = -3.402823e38;
   for (var c = tid; c < np.cols; c = c + 256u) {
     local_max = max(local_max, x_in[base + c]);
@@ -56,7 +115,6 @@ fn softmax_rows(
   }
   let row_max = sm_a[0];
 
-  // Pass 2: sum(exp(x - row_max))
   var local_sum = 0.0;
   for (var c = tid; c < np.cols; c = c + 256u) {
     local_sum = local_sum + exp(x_in[base + c] - row_max);
@@ -74,7 +132,6 @@ fn softmax_rows(
   let inv_sum = 1.0 / row_sum;
   let log_sum = log(row_sum);
 
-  // Pass 3: write normalized probabilities or log-probabilities
   for (var c = tid; c < np.cols; c = c + 256u) {
     let shifted = x_in[base + c] - row_max;
     y_out[base + c] = select(exp(shifted) * inv_sum, shifted - log_sum, np.mode == 1u);

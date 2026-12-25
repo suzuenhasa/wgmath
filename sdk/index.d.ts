@@ -264,6 +264,10 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       nVerts: number; alpha?: number; rowPtr: GPUBuffer; colInd: GPUBuffer; edgeW: GPUBuffer;
       rankIn: GPUBuffer; rankOut: GPUBuffer;
     }): Promise<GPUBuffer>;
+    encodePageRankSell32Step(encoder: GPUCommandEncoder, args: {
+      nVerts: number; alpha?: number; sliceOff: GPUBuffer; sellCol: GPUBuffer; sellVal: GPUBuffer;
+      rankIn: GPUBuffer; rankOut: GPUBuffer;
+    }): Promise<GPUBuffer>;
     encodeCcHook(encoder: GPUCommandEncoder, args: {
       nVerts: number; rowPtr: GPUBuffer; colInd: GPUBuffer; parent: GPUBuffer; changed: GPUBuffer;
     }): Promise<GPUBuffer>;

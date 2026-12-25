@@ -38,6 +38,8 @@ struct RandParams {
 @group(0) @binding(1) var<storage, read_write> out_u32: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read_write> out_f32: array<vec4<f32>>;
 
+var<workgroup> sm_cdf: array<f32, 96>;
+
 // Exact unsigned 32x32 -> upper 32 bits in pure WGSL (no u64 needed!)
 fn mulhi_u32(a: u32, b: u32) -> u32 {
   let a0 = a & 0xFFFFu;
@@ -221,12 +223,67 @@ fn sample_poisson_one(lam: f32, base_ctr: u32, lane: u32, key: vec2<u32>) -> u32
   return u32(lam);
 }
 
+fn poisson_inv_cdf(u: f32) -> u32 {
+  var lo: u32 = 0u;
+  var hi: u32 = 95u;
+  for (var s: u32 = 0u; s < 7u; s = s + 1u) {
+    let mid = (lo + hi) >> 1u;
+    if (u <= sm_cdf[mid]) {
+      hi = mid;
+    } else {
+      lo = mid + 1u;
+    }
+  }
+  return lo;
+}
+
 // 6. Discrete Poisson(lambda = p0) (4 u32 counts/thread)
+//    - lam < 30: exact SMEM Inverse-CDF + 7-step binary search (1 Philox call per 4 samples, 0 divergence!)
+//    - lam >= 30: Hörmann (1993) PTRS transformed rejection (O(1) draws independent of lambda!)
 @compute @workgroup_size(256)
-fn philox_poisson(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>) {
+fn philox_poisson(
+  @builtin(global_invocation_id) gid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>,
+  @builtin(num_workgroups) nwg: vec3<u32>
+) {
   let stride = nwg.x * 256u;
   let key = vec2<u32>(rp.key0, rp.key1);
   let lam = rp.p0;
+
+  if (lam <= 0.0) {
+    for (var idx = gid.x; idx < rp.n_vec4; idx = idx + stride) {
+      out_u32[idx] = vec4<u32>(0u);
+    }
+    return;
+  }
+
+  if (lam < 30.0) {
+    if (lid.x == 0u) {
+      var prob = exp(-lam);
+      var cdf = prob;
+      sm_cdf[0] = cdf;
+      for (var k: u32 = 1u; k < 95u; k = k + 1u) {
+        prob = prob * lam / f32(k);
+        cdf = cdf + prob;
+        sm_cdf[k] = cdf;
+      }
+      sm_cdf[95] = 1.0;
+    }
+    workgroupBarrier();
+
+    for (var idx = gid.x; idx < rp.n_vec4; idx = idx + stride) {
+      let r = philox4x32_10(vec4<u32>(rp.ctr_offset + idx, rp.subseq, 0u, 0u), key);
+      let u = vec4_to_uniform(r);
+      out_u32[idx] = vec4<u32>(
+        poisson_inv_cdf(u.x),
+        poisson_inv_cdf(u.y),
+        poisson_inv_cdf(u.z),
+        poisson_inv_cdf(u.w)
+      );
+    }
+    return;
+  }
+
   for (var idx = gid.x; idx < rp.n_vec4; idx = idx + stride) {
     let c0 = sample_poisson_one(lam, rp.ctr_offset + idx, 0u, key);
     let c1 = sample_poisson_one(lam, rp.ctr_offset + idx, 1u, key);

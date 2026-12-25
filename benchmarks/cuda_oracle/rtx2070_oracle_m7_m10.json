@@ -136,6 +136,30 @@
       "ms": 4.6211,
       "metric": 0.929,
       "unit": "TFLOPS"
+    },
+    {
+      "key": "cuda_graph_cc_tri",
+      "label": "CUDA CC + Triangles + Jaccard",
+      "size": "4K V / 4 comps",
+      "ms": 0.283427,
+      "metric": 4096.0,
+      "unit": "tris"
+    },
+    {
+      "key": "cuda_spatial_lbvh_build",
+      "label": "CUDA Thrust + Karras LBVH Build",
+      "size": "65,536 3D pts",
+      "ms": 1.718851,
+      "metric": 38.128,
+      "unit": "Mpts/s"
+    },
+    {
+      "key": "cuda_spatial_lbvh_knn8",
+      "label": "CUDA Exact LBVH k-NN (k=8)",
+      "size": "65K x 65K 3D",
+      "ms": 7.05068,
+      "metric": 9.295,
+      "unit": "Mq/s"
     }
   ]
 }

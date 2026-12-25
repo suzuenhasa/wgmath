@@ -74,7 +74,7 @@ export const SHADER_MANIFEST = {
     flash_attention:  { path: "dnn/flash_attention.wgsl",   entryPoints: ["main"] },
   },
   graph: {
-    graph_traverse:   { path: "graph/graph_traverse.wgsl",  entryPoints: ["bfs_level_step", "sssp_relax_step", "pagerank_pull_step", "cc_hook", "cc_compress", "triangle_jaccard_csr"] },
+    graph_traverse:   { path: "graph/graph_traverse.wgsl",  entryPoints: ["bfs_level_step", "sssp_relax_step", "pagerank_pull_step", "pagerank_sell32_step", "cc_hook", "cc_compress", "triangle_jaccard_csr"] },
   },
   spatial: {
     lbvh_knn:         { path: "spatial/lbvh_knn.wgsl",      entryPoints: ["morton_encode_3d", "reorder_init_leaves", "lbvh_build_karras", "lbvh_refit_wave", "lbvh_knn8_query", "lbvh_radius_count"] },
