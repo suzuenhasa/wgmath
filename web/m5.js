@@ -870,14 +870,22 @@ export async function runMilestone5Suite(ctx, onProgress) {
     const st = new Float32Array(rdSt.getMappedRange().slice(0));
     rdX.unmap(); rdSt.unmap();
 
-    const relRes = Math.sqrt(Math.max(0, st[10] + st[11])) / bNorm;
-    let e2 = 0, t2 = 0;
-    for (let i = 0; i < N; i++) { e2 += (xGot[i] - xTrue[i]) ** 2; t2 += xTrue[i] * xTrue[i]; }
+    const relResRecursive = Math.sqrt(Math.max(0, st[10] + st[11])) / bNorm;
+    let trueRes2 = 0, e2 = 0, t2 = 0;
+    for (let r = 0; r < N; r++) {
+      let ax = 0;
+      for (let k = rowPtr[r]; k < rowPtr[r + 1]; k++) ax += vals[k] * xGot[colIdx[k]];
+      const dr = bHost[r] - ax;
+      trueRes2 += dr * dr;
+      e2 += (xGot[r] - xTrue[r]) ** 2;
+      t2 += xTrue[r] * xTrue[r];
+    }
+    const trueRelRes = Math.sqrt(trueRes2) / bNorm;
     const relSolErr = Math.sqrt(e2 / t2);
 
     [bufRp, bufCi, bufVl, bufB, bufZero, bufX, bufR, bufP, bufV, bufS, bufT, bufPart, bufStInit, bufState, pSpmv, pBicg, rdX, rdSt].forEach((b) => b.destroy());
-    report.bicgstab_262k = { unknowns: N, iters, msPerIter: timing.medianMs / iters, relRes, relSolErr, ...timing };
-    log(`[wgSPARSE BiCGSTAB 262k Non-Sym PDE (${iters} iters)] ${timing.medianMs.toFixed(2)} ms (${(timing.medianMs / iters).toFixed(3)} ms/it), ||r||/||b||=${fmtSci(relRes)}, sol_err=${fmtSci(relSolErr)}`);
+    report.bicgstab_262k = { unknowns: N, iters, msPerIter: timing.medianMs / iters, relRes: trueRelRes, relResRecursive, relSolErr, ...timing };
+    log(`[wgSPARSE BiCGSTAB 262k Non-Sym PDE (${iters} iters)] ${timing.medianMs.toFixed(2)} ms (${(timing.medianMs / iters).toFixed(3)} ms/it), true ||b-Ax||/||b||=${fmtSci(trueRelRes)} (recursive=${fmtSci(relResRecursive)}), sol_err=${fmtSci(relSolErr)}`);
   }
 
   // --------------------------------------------------------------------------

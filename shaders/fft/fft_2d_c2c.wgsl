@@ -10,6 +10,24 @@
 // ============================================================================
 
 const TWO_PI: f32 = 6.28318530717958647692;
+const INV_HALF_PI: f32 = 0.63661977236758134308;
+const HALF_PI_HI: f32 = 1.5703125;
+const HALF_PI_LO: f32 = 0.000483826794896619;
+
+fn exact_cossin(ang: f32) -> vec2<f32> {
+    let kf = round(ang * INV_HALF_PI);
+    let t = (ang - kf * HALF_PI_HI) - kf * HALF_PI_LO;
+    let t2 = t * t;
+    let c = fma(t2, fma(t2, fma(t2, fma(t2, 2.4801587e-5, -1.3888889e-3), 4.1666668e-2), -0.5), 1.0);
+    let s = t * fma(t2, fma(t2, fma(t2, fma(t2, 2.7557319e-6, -1.9841270e-4), 8.3333338e-3), -0.16666667), 1.0);
+    let q = u32(i32(kf) & 3);
+    switch (q) {
+        case 0u: { return vec2<f32>(c, s); }
+        case 1u: { return vec2<f32>(-s, c); }
+        case 2u: { return vec2<f32>(-c, -s); }
+        default: { return vec2<f32>(s, -c); }
+    }
+}
 
 struct TransposeParams {
     H: u32,       // input rows
@@ -93,7 +111,7 @@ fn transpose_twiddle_c2c(
         if (in_x < W && y < H) {
             let v = src[base + y * W + in_x];
             let ang = inv_N * f32(y * in_x);
-            let tw = vec2<f32>(cos(ang), sin(ang));
+            let tw = exact_cossin(ang);
             tile[(ty + k) * 33u + tx] = cmul(v, tw);
         }
     }

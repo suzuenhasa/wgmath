@@ -1,6 +1,6 @@
 //! `wgnum` — Zero-Dependency, Cross-Vendor Pure-WGSL GPU Numerics Library
 //!
-//! Embeds the exact same 68 `.wgsl` compute & render kernels verified across
+//! Embeds the exact same 69 `.wgsl` compute & render kernels verified across
 //! Dawn/DX12, Vulkan, and Apple Silicon Metal across all 10 CUDA-equivalent pillars
 //! (`wgBLAS`, `df64`, `wgSOLVER`, `wgSPARSE`, `wgFFT`, `wgThrust`, `wgRAND`,
 //! `wgTENSOR`, `wgDNN`, `wgGRAPH`, `wgSPATIAL`) plus pure-Rust host helpers for
@@ -21,9 +21,10 @@ pub mod core {
     }
 }
 
-/// Shared `wgBLAS-core` Level-1 & Level-3 WGSL sources (`SGEMM`, `DF64-GEMM`, `SSYRK`, `STRSM`).
+/// Shared `wgBLAS-core` Level-1, Level-2 & Level-3 WGSL sources (`SGEMM`, `DF64-GEMM`, `GEMV`, `GER`, `SSYRK`, `STRSM`).
 pub mod blas {
     pub const LEVEL1_VEC: &str = include_str!("../shaders/blas/level1_vec.wgsl");
+    pub const LEVEL2_GEMV_GER: &str = include_str!("../shaders/blas/level2_gemv_ger.wgsl");
     pub const SGEMM_V0_NAIVE: &str = include_str!("../shaders/blas/sgemm_v0_naive.wgsl");
     pub const SGEMM_V2_TILED: &str = include_str!("../shaders/blas/sgemm_v2_tiled.wgsl");
     pub const SGEMM_NT_TILED: &str = include_str!("../shaders/blas/sgemm_nt_tiled.wgsl");
@@ -264,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn all_68_wgsl_shader_files_parse_and_validate_with_naga() {
+    fn all_69_wgsl_shader_files_parse_and_validate_with_naga() {
         let df64_canary = core::compose_df64(core::DF64_CANARY_BODY);
         let orbital_fit = core::compose_df64(demos::ORBITAL_FIT_BODY);
         let fft_1d_df64 = core::compose_df64(fft::FFT_1D_DF64_BODY);
@@ -276,6 +277,7 @@ mod tests {
             ("core/exclusive_scan_u32", core::EXCLUSIVE_SCAN_U32),
             ("core/radix_sort_u32", core::RADIX_SORT_U32),
             ("blas/level1_vec", blas::LEVEL1_VEC),
+            ("blas/level2_gemv_ger", blas::LEVEL2_GEMV_GER),
             ("blas/sgemm_v0_naive", blas::SGEMM_V0_NAIVE),
             ("blas/sgemm_v2_tiled", blas::SGEMM_V2_TILED),
             ("blas/sgemm_nt_tiled", blas::SGEMM_NT_TILED),

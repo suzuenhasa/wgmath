@@ -29,7 +29,7 @@ struct Df64GemmParams {
 @group(0) @binding(2) var<storage, read> B: array<vec2<f32>>;
 @group(0) @binding(3) var<storage, read_write> C: array<vec2<f32>>;
 
-var<workgroup> As: array<vec2<f32>, 1040>; // 16 * 65 (padded +1 for bank-free transpose)
+var<workgroup> As: array<vec2<f32>, 1024>; // 16 * 64 (8,192 B + 8,192 B = 16,384 B exact <= 16 KiB!)
 var<workgroup> Bs: array<vec2<f32>, 1024>; // 16 * 64
 
 var<private> _z: f32 = 0.0;
@@ -136,7 +136,7 @@ fn main(
             let gr = row0 + lr;
             var av = vec2<f32>(0.0);
             if (gr < M && gk_a < K) { av = A[gr * K + gk_a]; }
-            As[a_k * 65u + lr] = av;
+            As[a_k * 64u + lr] = av;
         }
 
         let gc_b = col0 + b_col;
@@ -152,7 +152,7 @@ fn main(
 
         if (use_fma) {
             for (var k = 0u; k < 16u; k = k + 1u) {
-                let ab = k * 65u;
+                let ab = k * 64u;
                 let bb = k * 64u;
                 let a0 = As[ab + r0]; let a1 = As[ab + r1]; let a2 = As[ab + r2]; let a3 = As[ab + r3];
                 let b0 = Bs[bb + x0]; let b1 = Bs[bb + x1]; let b2 = Bs[bb + x2]; let b3 = Bs[bb + x3];
@@ -164,7 +164,7 @@ fn main(
             }
         } else {
             for (var k = 0u; k < 16u; k = k + 1u) {
-                let ab = k * 65u;
+                let ab = k * 64u;
                 let bb = k * 64u;
                 let a0 = As[ab + r0]; let a1 = As[ab + r1]; let a2 = As[ab + r2]; let a3 = As[ab + r3];
                 let b0 = Bs[bb + x0]; let b1 = Bs[bb + x1]; let b2 = Bs[bb + x2]; let b3 = Bs[bb + x3];

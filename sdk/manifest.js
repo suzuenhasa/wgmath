@@ -13,6 +13,7 @@ export const SHADER_MANIFEST = {
   },
   blas: {
     level1_vec:       { path: "blas/level1_vec.wgsl",       entryPoints: ["axpy_main", "dot_df64_pass1"] },
+    level2_gemv_ger:  { path: "blas/level2_gemv_ger.wgsl",  entryPoints: ["gemv_n", "gemv_t", "ger", "scal", "nrm2_asum_pass1", "iamax_pass1"] },
     sgemm_naive:      { path: "blas/sgemm_v0_naive.wgsl",   entryPoints: ["main"] },
     sgemm_nn:         { path: "blas/sgemm_v2_tiled.wgsl",   entryPoints: ["main"] },
     sgemm_nt:         { path: "blas/sgemm_nt_tiled.wgsl",   entryPoints: ["main"] },

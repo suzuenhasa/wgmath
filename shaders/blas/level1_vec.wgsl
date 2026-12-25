@@ -13,7 +13,7 @@ struct VecParams {
     n_vec4: u32,
     alpha: f32,
     df_zero: f32,
-    _pad: u32,
+    use_fma: u32, // 1 = hardware FMA twoProd, 0 = portable Veltkamp-Dekker fallback
 }
 
 @group(0) @binding(0) var<uniform> params: VecParams;
@@ -52,9 +52,20 @@ fn df_add_z(a: vec2<f32>, b: vec2<f32>, z: f32) -> vec2<f32> {
     return vec2<f32>(hi, lo - (hi - s));
 }
 
-fn df_fma_scalar(a: f32, b: f32, acc: vec2<f32>, z: f32) -> vec2<f32> {
+fn df_fma_scalar(a: f32, b: f32, acc: vec2<f32>, z: f32, use_fma: u32) -> vec2<f32> {
     let p = a * b;
-    let pe = fma(a, b, -p);
+    var pe: f32;
+    if (use_fma != 0u) {
+        pe = fma(a, b, -p);
+    } else {
+        let ca = (4097.0 * a) + z;
+        let a_hi = ca - (ca - a);
+        let a_lo = a - a_hi;
+        let cb = (4097.0 * b) + z;
+        let b_hi = cb - (cb - b);
+        let b_lo = b - b_hi;
+        pe = (((a_hi * b_hi - p) + a_hi * b_lo) + a_lo * b_hi) + a_lo * b_lo;
+    }
     let s = (acc.x + p) + z;
     let v = s - acc.x;
     let e = (acc.x - (s - v)) + (p - v);
@@ -72,6 +83,7 @@ fn dot_df64_pass1(
     let n = params.n_vec4;
     let stride = num_wg.x * 256u;
     let z = params.df_zero;
+    let uf = params.use_fma;
     var acc = vec2<f32>(0.0, 0.0);
 
     var i = wg_id.x * 256u + lid.x;
@@ -79,10 +91,10 @@ fn dot_df64_pass1(
         if (i >= n) { break; }
         let xv = X[i];
         let yv = Y[i];
-        acc = df_fma_scalar(xv.x, yv.x, acc, z);
-        acc = df_fma_scalar(xv.y, yv.y, acc, z);
-        acc = df_fma_scalar(xv.z, yv.z, acc, z);
-        acc = df_fma_scalar(xv.w, yv.w, acc, z);
+        acc = df_fma_scalar(xv.x, yv.x, acc, z, uf);
+        acc = df_fma_scalar(xv.y, yv.y, acc, z, uf);
+        acc = df_fma_scalar(xv.z, yv.z, acc, z, uf);
+        acc = df_fma_scalar(xv.w, yv.w, acc, z, uf);
         i = i + stride;
     }
 

@@ -33,7 +33,7 @@ struct GemmParams {
 @group(0) @binding(2) var<storage, read> B: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> C: array<vec4<f32>>;
 
-var<workgroup> As: array<f32, 2064>;        // 16 * 129 (padded +1 for zero bank conflicts)
+var<workgroup> As: array<f32, 2048>;        // 16 * 128 (8,192 B + 8,192 B Bs = 16,384 B exact <= 16 KiB!)
 var<workgroup> Bs: array<vec4<f32>, 512>;   // 16 * 32 vec4 (128 floats per k)
 
 @compute @workgroup_size(16, 16)
@@ -110,15 +110,15 @@ fn main(
         if (g_a_row1 < M && g_ak4 < K4) {
             av1 = A[offA4 + g_a_row1 * ldA4 + g_ak4];
         }
-        As[(a_k + 0u) * 129u + a_row_lo] = av0.x;
-        As[(a_k + 1u) * 129u + a_row_lo] = av0.y;
-        As[(a_k + 2u) * 129u + a_row_lo] = av0.z;
-        As[(a_k + 3u) * 129u + a_row_lo] = av0.w;
+        As[(a_k + 0u) * 128u + a_row_lo] = av0.x;
+        As[(a_k + 1u) * 128u + a_row_lo] = av0.y;
+        As[(a_k + 2u) * 128u + a_row_lo] = av0.z;
+        As[(a_k + 3u) * 128u + a_row_lo] = av0.w;
 
-        As[(a_k + 0u) * 129u + a_row_hi] = av1.x;
-        As[(a_k + 1u) * 129u + a_row_hi] = av1.y;
-        As[(a_k + 2u) * 129u + a_row_hi] = av1.z;
-        As[(a_k + 3u) * 129u + a_row_hi] = av1.w;
+        As[(a_k + 0u) * 128u + a_row_hi] = av1.x;
+        As[(a_k + 1u) * 128u + a_row_hi] = av1.y;
+        As[(a_k + 2u) * 128u + a_row_hi] = av1.z;
+        As[(a_k + 3u) * 128u + a_row_hi] = av1.w;
 
         // Cooperative 128-bit load of B (16x128) -> Bs[k * 32 + col4]
         let g_bk0 = k0 + b_k_lo;
@@ -140,7 +140,7 @@ fn main(
         for (var k = 0u; k < 16u; k = k + 1u) {
             let b0 = Bs[k * 32u + tx];
             let b1 = Bs[k * 32u + tx + 16u];
-            let a_base = k * 129u;
+            let a_base = k * 128u;
 
             let a0 = vec4<f32>(As[a_base + r_lo + 0u]);
             c00 = fma(a0, b0, c00); c01 = fma(a0, b1, c01);

@@ -69,8 +69,10 @@ fn ic0_level_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // 2. Compute diagonal entry L[r, r] = sqrt(A[r, r] - sum_{j<r} L[r, j]^2)
+    //    Scale-relative stabilization preserves small SPD matrices (e.g. 1e-14 * I -> L = 1e-7 * I)
     let d_val = A_vals[r_diag] - diag_accum;
-    L_vals[r_diag] = sqrt(max(d_val, 1e-12));
+    let diag_floor = max(abs(A_vals[r_diag]) * 1e-12, 1e-36);
+    L_vals[r_diag] = sqrt(max(d_val, diag_floor));
 }
 
 // Companion helper: scatter lower-CSR L_vals into upper-CSR U_vals (= L^T) via

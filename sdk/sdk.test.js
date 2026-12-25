@@ -370,5 +370,22 @@ describe("@suzuenhasa/wgnum SDK integrity & math helpers", () => {
     await wg.fft.encodeFft1d64Multi(enc, { batch: 16, input: mk(), output: mk() });
     (await wg.fft.encodeFft2dC2C(enc, { H: 64, W: 64, input: mk(), scratch: mk(), output: mk() })).destroy();
     await wg.tensor.encodeReduceStrided(enc, { outShape: [4], outInStride: [8], redShape: [8], redInStride: [1], src: mk(), dst: mk(), dstDf64: mk() });
+
+    // 9. New Level-1/2 BLAS encoders (GEMV N/T, GER, SCAL, NRM2, ASUM, IAMAX) + PageRank danglingMass + 16 KiB limit guard
+    await wg.blas.encodeGemv(enc, { M: 13, N: 19, A: mk(), x: mk(), y: mk(), trans: false, alpha: 1.5, beta: 0.5 });
+    await wg.blas.encodeGemv(enc, { M: 13, N: 19, A: mk(), x: mk(), y: mk(), trans: true, alpha: 1.5, beta: 0.5 });
+    await wg.blas.encodeGer(enc, { M: 13, N: 19, A: mk(), x: mk(), y: mk(), alpha: 2.0 });
+    await wg.blas.encodeScal(enc, { n: 37, alpha: 3.0, x: mk() });
+    await wg.blas.encodeNrm2Pass1(enc, { n: 37, x: mk(), partials: mk() });
+    await wg.blas.encodeAsumPass1(enc, { n: 37, x: mk(), partials: mk() });
+    await wg.blas.encodeIamaxPass1(enc, { n: 37, x: mk(), maxVals: mk(), maxIdx: mk() });
+    await wg.graph.encodePageRankStep(enc, { nVerts: 2, alpha: 0.85, danglingMass: 0.5, rowPtr: mk(), colInd: mk(), edgeW: mk(), rankIn: mk(), rankOut: mk() });
+    expect(new DataView(writtenUniforms.at(-1).buffer).getFloat32(20, true)).toBeCloseTo(0.2875, 6);
+
+    // 16 KiB workgroup storage guard on default-limit devices
+    const smallDev = { ...device, limits: { maxComputeWorkgroupStorageSize: 16384 } };
+    const wgSmall = createWgNum(smallDev, { loadShaderText, useFma: false });
+    await expect(wgSmall.solver.encodeGesvdjBatched16(enc, { batch: 1, A: mk(), U: mk(), S: mk(), V: mk() })).rejects.toThrow(/16384/);
+    await expect(wgSmall.blas.encodeTrsmRltDiag(enc, { M: 16, nb: 8, L: mk(), B: mk(), XPanel: mk(), ldL: 8, ldB: 8 })).rejects.toThrow(/16384/);
   });
 });

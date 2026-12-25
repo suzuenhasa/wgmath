@@ -168,7 +168,26 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       n: number; alpha?: number; X: GPUBuffer; Y: GPUBuffer;
     }): Promise<GPUBuffer>;
     encodeDotDf64Pass1(encoder: GPUCommandEncoder, args: {
-      n: number; X: GPUBuffer; Y: GPUBuffer; partials: GPUBuffer; numWorkgroups?: number;
+      n: number; X: GPUBuffer; Y: GPUBuffer; partials: GPUBuffer; numWorkgroups?: number; useFma?: boolean;
+    }): Promise<GPUBuffer & { numWorkgroups: number }>;
+    encodeGemv(encoder: GPUCommandEncoder, args: {
+      M: number; N: number; A: GPUBuffer; x: GPUBuffer; y: GPUBuffer;
+      trans?: boolean; alpha?: number; beta?: number; ldA?: number;
+    }): Promise<GPUBuffer>;
+    encodeGer(encoder: GPUCommandEncoder, args: {
+      M: number; N: number; A: GPUBuffer; x: GPUBuffer; y: GPUBuffer; alpha?: number; ldA?: number;
+    }): Promise<GPUBuffer>;
+    encodeScal(encoder: GPUCommandEncoder, args: {
+      n: number; alpha: number; x: GPUBuffer;
+    }): Promise<GPUBuffer>;
+    encodeNrm2Pass1(encoder: GPUCommandEncoder, args: {
+      n: number; x: GPUBuffer; partials: GPUBuffer; numWorkgroups?: number; useFma?: boolean;
+    }): Promise<GPUBuffer & { numWorkgroups: number }>;
+    encodeAsumPass1(encoder: GPUCommandEncoder, args: {
+      n: number; x: GPUBuffer; partials: GPUBuffer; numWorkgroups?: number;
+    }): Promise<GPUBuffer & { numWorkgroups: number }>;
+    encodeIamaxPass1(encoder: GPUCommandEncoder, args: {
+      n: number; x: GPUBuffer; maxVals: GPUBuffer; maxIdx: GPUBuffer; numWorkgroups?: number;
     }): Promise<GPUBuffer & { numWorkgroups: number }>;
     encodeSyrkLower(encoder: GPUCommandEncoder, args: {
       N: number; K: number; A: GPUBuffer; C: GPUBuffer;
@@ -279,6 +298,11 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
     encodeTransposeLToU(encoder: GPUCommandEncoder, args: {
       nnz: number; l2uMap: GPUBuffer; LIn: GPUBuffer; UOut: GPUBuffer;
     }): Promise<GPUBuffer>;
+    solvePcgJacobi(args: {
+      rows: number; rowPtr: GPUBuffer; colIdx: GPUBuffer; vals: GPUBuffer;
+      b: GPUBuffer; invDiag: GPUBuffer; x: GPUBuffer;
+      maxIters?: number; refreshEvery?: number; useFma?: boolean;
+    }): Promise<{ iterations: number; trueRelRes: number; recursiveRelRes: number; bNorm: number }>;
   };
   fft: {
     buildDf64FftTwiddles: typeof buildDf64FftTwiddles;
@@ -433,11 +457,11 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       distU32: GPUBuffer; changed: GPUBuffer;
     }): Promise<GPUBuffer>;
     encodePageRankStep(encoder: GPUCommandEncoder, args: {
-      nVerts: number; alpha?: number; rowPtr: GPUBuffer; colInd: GPUBuffer; edgeW: GPUBuffer;
+      nVerts: number; alpha?: number; danglingMass?: number; rowPtr: GPUBuffer; colInd: GPUBuffer; edgeW: GPUBuffer;
       rankIn: GPUBuffer; rankOut: GPUBuffer;
     }): Promise<GPUBuffer>;
     encodePageRankSell32Step(encoder: GPUCommandEncoder, args: {
-      nVerts: number; alpha?: number; sliceOff: GPUBuffer; sellCol: GPUBuffer; sellVal: GPUBuffer;
+      nVerts: number; alpha?: number; danglingMass?: number; sliceOff: GPUBuffer; sellCol: GPUBuffer; sellVal: GPUBuffer;
       rankIn: GPUBuffer; rankOut: GPUBuffer;
     }): Promise<GPUBuffer>;
     encodeCcHook(encoder: GPUCommandEncoder, args: {

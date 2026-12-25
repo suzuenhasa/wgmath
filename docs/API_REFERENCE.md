@@ -1,6 +1,6 @@
 # `wgnum` API & Shader Reference
 
-Complete lookup reference for the **Browser/Bun JS/TS SDK (`sdk/`)**, **Native Rust `wgpu` crate (`rust/`)**, and all **68 pure-WGSL shaders (`shaders/`)** spanning all 10 CUDA-equivalent pillars.
+Complete lookup reference for the **Browser/Bun JS/TS SDK (`sdk/`)**, **Native Rust `wgpu` crate (`rust/`)**, and all **69 pure-WGSL shaders (`shaders/`)** spanning all 10 CUDA-equivalent pillars.
 
 ---
 
@@ -30,25 +30,25 @@ Complete lookup reference for the **Browser/Bun JS/TS SDK (`sdk/`)**, **Native R
   - `wg.getSource(relPath)` / `wg.getModule(group, name)` / `wg.getPipeline(group, name, entryPoint)`
   - **`wg.detectDf64Capabilities()`**: Runs `core/df64_canary.wgsl` once per device (cached) and returns `{ hasFusedFma, hasGuardedTwoSum, dekkerFallbackSafe, source }`. Automatically selects Dekker splitting on unfused-FMA backends (e.g. SwiftShader) whenever `useFma` is omitted.
 
-### High-Level Compute Encoders (90 methods across 10 namespaces)
+### High-Level Compute Encoders (97 methods across 10 namespaces)
 Every encoder writes its uniform buffer(s), encodes compute passes onto your `GPUCommandEncoder`, and returns a handle with `.destroy()` to release created uniform/scratch buffers after queue submission.
 
 | Namespace | Methods | Key Parameters & Notes |
 |---|---|---|
 | **`wg.core`** | `encodeStreamCopy`, `encodeScanLocal`, `encodeScanAddOffsets`, `encodeExclusiveScan`, `encodeRadixHist`, `encodeRadixScatter`, `encodeRadixSortKV` | Deadlock-free 3-pass `u32` exclusive prefix scan (`n % 4 == 0`) & 4-bit LSD `(u32, u32)` KV radix sort (`bits` in `1..32`, lands in `(keysIn, valsIn)`) |
-| **`wg.blas`** | `encodeSgemm`, `encodeSgemmNT`, `encodeDf64Gemm`, `encodeAxpy`, `encodeDotDf64Pass1`, `encodeSyrkLower`, `encodeTrsmRltDiag` | `encodeSgemm`/`encodeSgemmNT` use 128×128 `vec4` tiling when 4-aligned and transparently fall back to scalar-safe 64×64 tiling for unaligned contiguous matrices (throwing `RangeError` for unaligned strided submatrices); `encodeDf64Gemm` auto-selects FMA vs. Dekker |
+| **`wg.blas`** | `encodeSgemm`, `encodeSgemmNT`, `encodeDf64Gemm`, `encodeGemv` (`N`/`T`), `encodeGer`, `encodeAxpy`, `encodeScal`, `encodeDotDf64Pass1`, `encodeNrm2Pass1`, `encodeAsumPass1`, `encodeIamaxPass1`, `encodeSyrkLower`, `encodeTrsmRltDiag` | Level-1, Level-2 (`GEMV`/`GER`), and Level-3 (`SGEMM`/`DF64-GEMM`/`SSYRK` all `≤ 16 KiB` SMEM!). `encodeSgemm`/`NT` transparently fall back to scalar-safe 64×64 tiling for unaligned contiguous matrices; all `df64` reductions auto-select FMA vs. Dekker |
 | **`wg.solver`** | `encodePolar3x3Batched`, `encodePotrfBatched16`, `encodeSyevjBatched16`, `encodeGesvdjBatched16`, `encodeSyevj32`, `encodeGesvdj32`, `encodePotrfDiag64`, `encodeGetrfPanel64`, `encodeLaswpRows`, `encodeStrsmLlnUnit64`, `encodeGeqrfPanel32`, `encodeQrApplyTw`, `encodeTsOrthQr32`, `encodeTsGemmNN32`, `encodeTsGemmTN32`, `encodeTsGram32`, `encodeTsLift32`, `encodeTsTranspose32` | Complete 18/18 solver entry-point coverage: batched small solvers, 32×32 single-WG eigensolve/SVD, blocked Cholesky/LU/QR panel kernels, and tall-skinny subspace ops |
-| **`wg.sparse`** | `encodeSpmvCsr` (`"scalar"` \| `"vec8"`), `encodeSpmvSell`, `encodeSpmvBsr3x3`, `encodeSpmmCsr`, `encodeSddmmCsr`, `encodeGtsvBatched64`, `encodeCsrColorStep`, `encodeSpsvLevelStep` (`upper?`), `encodeIc0LevelStep`, `encodeTransposeLToU` | All standalone sparse algebra, level-set triangular solves (`SpSV` & `IC(0)`), and Jones–Plassmann graph coloring |
+| **`wg.sparse`** | `encodeSpmvCsr` (`"scalar"` \| `"vec8"`), `encodeSpmvSell`, `encodeSpmvBsr3x3`, `encodeSpmmCsr`, `encodeSddmmCsr`, `encodeGtsvBatched64`, `encodeCsrColorStep`, `encodeSpsvLevelStep` (`upper?`), `encodeIc0LevelStep`, `encodeTransposeLToU`, `solvePcgJacobi` | All standalone sparse algebra, level-set triangular solves (`SpSV` & scale-safe `IC(0)`), Jones–Plassmann graph coloring, and turnkey Jacobi-PCG with periodic residual refresh & mandatory fresh-SpMV true residual verification (`gtsv2` assumes no-pivot diagonal dominance) |
 | **`wg.fft`** | `encodeFft1dC2C`, `encodeFft1d64Multi`, `encodeFft1dR2C`, `encodeFft1dC2R`, `encodeTranspose2d`, `encodeFft2dC2C`, `encodeFft1dDf64` | Power-of-two validated 1D/2D C2C, fused `R2C`/`C2R` (up to `4096`), 64-pt multi-FFT, and 14-digit `df64` 1D FFT |
 | **`wg.rand`** | `encodePhiloxU32`, `encodePhiloxUniform`, `encodePhiloxUniformDf64`, `encodePhiloxNormal`, `encodePhiloxLogNormal`, `encodePhiloxPoisson`, `encodePhiloxExp`, `encodePhiloxGamma`, `encodeSobol32` | Bit-exact `Philox4x32-10`; `encodePhiloxExp` accepts `rate` or `lambda`; `encodePhiloxGamma` accepts `shape`/`alpha` and `scale` (`rate = 1/scale`) or `rate`; `encodeSobol32` supports 64D Joe–Kuo + Owen scrambling + `normal` |
 | **`wg.tensor`** | `encodePermute`, `encodePermute2D`, `encodeElementwise`, `encodeReduceContig`, `encodeReduceStrided`, `encodeBatchedSgemm` | `encodePermute` accepts either `{ srcShape, perm }` or `{ dstShape, srcPermStrides }`; `encodeReduceContig`/`Strided` use `df64` Knuth TwoSum with consistent `beta != 0` accumulation for both `dst` and `dstDf64` |
 | **`wg.dnn`** | `encodeIm2Col`, `encodeCol2Im`, `encodeConvBiasAct`, `encodeDepthwiseConv2d3x3`, `encodeSoftmax`, `encodeSoftmaxBackward`, `encodeLayerNorm`, `encodeRmsNorm`, `encodeBatchNorm2d`, `encodePool2d`, `encodeActivation`, `encodeSwiGLU`, `encodeFlashAttention` | Two-pass centered LayerNorm (cancellation-free); `encodeBatchNorm2d` supports packed `params` or split `{ mean, variance/invStd, gamma, beta }`; `encodeActivation` accepts `{ n, x, slope }` or `{ total, input, alpha }` and rejects unsupported SwiGLU backward; `encodeFlashAttention` supports `headDim ∈ {32, 64, 128}`, MHA/GQA/MQA (`numKvHeads`/`gqaRatio`), `causalAlign: "upper-left" \| "lower-right"`, and optional `lse` |
-| **`wg.graph`** | `encodeBfsStep`, `encodeSsspStep`, `encodePageRankStep`, `encodePageRankSell32Step`, `encodeCcHook`, `encodeCcCompress`, `encodeTriangleJaccard` | Deadlock-free CSR & `SELL-32` graph analytics (weak-CAS retry BFS, IEEE-754 `atomicMin` SSSP, pull PageRank, Shiloach–Vishkin CC, exact sorted-CSR triangles & Jaccard) |
-| **`wg.spatial`** | `encodeMorton3D`, `encodeReorderInitLeaves`, `encodeLbvhBuild`, `encodeLbvhRefitWaves`, `encodeLbvhKnn8`, `encodeLbvhRadiusCount`, `encodePointInPolygon`, `encodeHaversineKm` | Karras (2012) LBVH + race-free double-buffered refit (`waves` defaults to `min(nPts - 1, 64)`), exact `k=1..8` k-NN (`nQueries` defaults to `nPts`), radius count, PIP, and WGS-84 Haversine |
+| **`wg.graph`** | `encodeBfsStep`, `encodeSsspStep`, `encodePageRankStep`, `encodePageRankSell32Step`, `encodeCcHook`, `encodeCcCompress`, `encodeTriangleJaccard` | Deadlock-free CSR & `SELL-32` graph analytics (weak-CAS retry BFS, IEEE-754 `atomicMin` SSSP, pull PageRank with optional `danglingMass` sink redistribution, Shiloach–Vishkin CC, exact sorted-CSR triangles & Jaccard) |
+| **`wg.spatial`** | `encodeMorton3D`, `encodeReorderInitLeaves`, `encodeLbvhBuild`, `encodeLbvhRefitWaves`, `encodeLbvhKnn8`, `encodeLbvhRadiusCount`, `encodePointInPolygon`, `encodeHaversineKm` | Karras (2012) LBVH + race-free double-buffered refit (`waves` defaults to `min(nPts - 1, 64)`), exact `k=1..8` k-NN (`nQueries` defaults to `nPts`), radius count, PIP, and spherical great-circle distance (`R = 6,371.0088 km`, Vincenty `atan2`) |
 
 ---
 
-## 3. Complete 68-Shader Catalog (`shaders/`)
+## 3. Complete 69-Shader Catalog (`shaders/`)
 
 Every shader below is validated on both Dawn/Tint and Rust `naga`, with zero cross-workgroup spin-waits.
 
@@ -61,10 +61,11 @@ Every shader below is validated on both Dawn/Tint and Rust `naga`, with zero cro
 | `core/exclusive_scan_u32.wgsl` | `scan_local`, `add_offsets` | Deadlock-free multi-pass Reduce-Then-Scan over `vec4<u32>` |
 | `core/radix_sort_u32.wgsl` | `radix_hist`, `radix_scatter` | Deadlock-free 4-bit LSD `(u32, u32)` KV sort |
 
-### `wgBLAS` (`shaders/blas/` — 7 files)
+### `wgBLAS` (`shaders/blas/` — 8 files)
 | Shader | Entry Points | Notes |
 |---|---|---|
-| `blas/level1_vec.wgsl` | `axpy_main`, `dot_df64_pass1` | Coalesced `vec4` AXPY & `df64`-accumulated partial DOT |
+| `blas/level1_vec.wgsl` | `axpy_main`, `dot_df64_pass1` | Coalesced `vec4` AXPY & auto-Dekker `df64`-accumulated partial DOT |
+| `blas/level2_gemv_ger.wgsl` | `gemv_n`, `gemv_t`, `ger`, `scal`, `nrm2_asum_pass1`, `iamax_pass1` | Arbitrary-shape Level-1/2 BLAS (`≤ 4 KB` SMEM, auto-Dekker `df64` NRM2/ASUM, deterministic IAMAX) |
 | `blas/sgemm_v0_naive.wgsl` | `main` | Educational unoptimized baseline |
 | `blas/sgemm_v2_tiled.wgsl` | `main` | `128×128×16` register-tiled + L2-swizzled `SGEMM NN` |
 | `blas/sgemm_nt_tiled.wgsl` | `main` | Transposed-B `SGEMM NT` (`A * B^T`) |

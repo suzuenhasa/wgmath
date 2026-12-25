@@ -10,7 +10,7 @@ struct BicgParams {
     n: u32,
     wg_count: u32,
     df_zero: f32,
-    _pad: u32,
+    use_fma: u32, // 1 = hardware FMA twoProd, 0 = portable Veltkamp-Dekker fallback
 }
 
 // Persistent GPU scalar state slots (vec2<f32> df64):
@@ -41,7 +41,18 @@ fn df_add_b(a: vec2<f32>, b: vec2<f32>, z0: f32) -> vec2<f32> {
 
 fn df_fma_b(a: f32, b: f32, acc: vec2<f32>, z0: f32) -> vec2<f32> {
     let pr = a * b;
-    let pe = fma(a, b, -pr);
+    var pe: f32;
+    if (params.use_fma != 0u) {
+        pe = fma(a, b, -pr);
+    } else {
+        let ca = (4097.0 * a) + z0;
+        let a_hi = ca - (ca - a);
+        let a_lo = a - a_hi;
+        let cb = (4097.0 * b) + z0;
+        let b_hi = cb - (cb - b);
+        let b_lo = b - b_hi;
+        pe = (((a_hi * b_hi - pr) + a_hi * b_lo) + a_lo * b_hi) + a_lo * b_lo;
+    }
     let sm = (acc.x + pr) + z0;
     let vv = sm - acc.x;
     let e = (acc.x - (sm - vv)) + (pr - vv);

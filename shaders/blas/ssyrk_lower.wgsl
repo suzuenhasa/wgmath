@@ -22,8 +22,8 @@ struct SyrkParams {
 @group(0) @binding(1) var<storage, read> A: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> C: array<f32>;
 
-var<workgroup> As: array<f32, 2064>; // 16 * 129
-var<workgroup> Bs: array<f32, 2064>; // 16 * 129
+var<workgroup> As: array<f32, 2048>; // 16 * 128 (8,192 B + 8,192 B = 16,384 B exact <= 16 KiB!)
+var<workgroup> Bs: array<f32, 2048>; // 16 * 128
 
 @compute @workgroup_size(16, 16)
 fn main(
@@ -90,43 +90,43 @@ fn main(
         var av1 = vec4<f32>(0.0);
         if (g_a_row1 < N && g_k4 < K4) { av1 = A[offA4 + g_a_row1 * ldA4 + g_k4]; }
 
-        As[(l_k + 0u) * 129u + l_row_lo] = av0.x;
-        As[(l_k + 1u) * 129u + l_row_lo] = av0.y;
-        As[(l_k + 2u) * 129u + l_row_lo] = av0.z;
-        As[(l_k + 3u) * 129u + l_row_lo] = av0.w;
-        As[(l_k + 0u) * 129u + l_row_hi] = av1.x;
-        As[(l_k + 1u) * 129u + l_row_hi] = av1.y;
-        As[(l_k + 2u) * 129u + l_row_hi] = av1.z;
-        As[(l_k + 3u) * 129u + l_row_hi] = av1.w;
+        As[(l_k + 0u) * 128u + l_row_lo] = av0.x;
+        As[(l_k + 1u) * 128u + l_row_lo] = av0.y;
+        As[(l_k + 2u) * 128u + l_row_lo] = av0.z;
+        As[(l_k + 3u) * 128u + l_row_lo] = av0.w;
+        As[(l_k + 0u) * 128u + l_row_hi] = av1.x;
+        As[(l_k + 1u) * 128u + l_row_hi] = av1.y;
+        As[(l_k + 2u) * 128u + l_row_hi] = av1.z;
+        As[(l_k + 3u) * 128u + l_row_hi] = av1.w;
 
         if (is_diag) {
-            Bs[(l_k + 0u) * 129u + l_row_lo] = av0.x;
-            Bs[(l_k + 1u) * 129u + l_row_lo] = av0.y;
-            Bs[(l_k + 2u) * 129u + l_row_lo] = av0.z;
-            Bs[(l_k + 3u) * 129u + l_row_lo] = av0.w;
-            Bs[(l_k + 0u) * 129u + l_row_hi] = av1.x;
-            Bs[(l_k + 1u) * 129u + l_row_hi] = av1.y;
-            Bs[(l_k + 2u) * 129u + l_row_hi] = av1.z;
-            Bs[(l_k + 3u) * 129u + l_row_hi] = av1.w;
+            Bs[(l_k + 0u) * 128u + l_row_lo] = av0.x;
+            Bs[(l_k + 1u) * 128u + l_row_lo] = av0.y;
+            Bs[(l_k + 2u) * 128u + l_row_lo] = av0.z;
+            Bs[(l_k + 3u) * 128u + l_row_lo] = av0.w;
+            Bs[(l_k + 0u) * 128u + l_row_hi] = av1.x;
+            Bs[(l_k + 1u) * 128u + l_row_hi] = av1.y;
+            Bs[(l_k + 2u) * 128u + l_row_hi] = av1.z;
+            Bs[(l_k + 3u) * 128u + l_row_hi] = av1.w;
         } else {
             var bv0 = vec4<f32>(0.0);
             if (g_b_row0 < N && g_k4 < K4) { bv0 = A[offA4 + g_b_row0 * ldA4 + g_k4]; }
             var bv1 = vec4<f32>(0.0);
             if (g_b_row1 < N && g_k4 < K4) { bv1 = A[offA4 + g_b_row1 * ldA4 + g_k4]; }
-            Bs[(l_k + 0u) * 129u + l_row_lo] = bv0.x;
-            Bs[(l_k + 1u) * 129u + l_row_lo] = bv0.y;
-            Bs[(l_k + 2u) * 129u + l_row_lo] = bv0.z;
-            Bs[(l_k + 3u) * 129u + l_row_lo] = bv0.w;
-            Bs[(l_k + 0u) * 129u + l_row_hi] = bv1.x;
-            Bs[(l_k + 1u) * 129u + l_row_hi] = bv1.y;
-            Bs[(l_k + 2u) * 129u + l_row_hi] = bv1.z;
-            Bs[(l_k + 3u) * 129u + l_row_hi] = bv1.w;
+            Bs[(l_k + 0u) * 128u + l_row_lo] = bv0.x;
+            Bs[(l_k + 1u) * 128u + l_row_lo] = bv0.y;
+            Bs[(l_k + 2u) * 128u + l_row_lo] = bv0.z;
+            Bs[(l_k + 3u) * 128u + l_row_lo] = bv0.w;
+            Bs[(l_k + 0u) * 128u + l_row_hi] = bv1.x;
+            Bs[(l_k + 1u) * 128u + l_row_hi] = bv1.y;
+            Bs[(l_k + 2u) * 128u + l_row_hi] = bv1.z;
+            Bs[(l_k + 3u) * 128u + l_row_hi] = bv1.w;
         }
 
         workgroupBarrier();
 
         for (var k = 0u; k < 16u; k = k + 1u) {
-            let base = k * 129u;
+            let base = k * 128u;
             let b0 = vec4<f32>(Bs[base + c_lo + 0u], Bs[base + c_lo + 1u], Bs[base + c_lo + 2u], Bs[base + c_lo + 3u]);
             let b1 = vec4<f32>(Bs[base + c_hi + 0u], Bs[base + c_hi + 1u], Bs[base + c_hi + 2u], Bs[base + c_hi + 3u]);
 

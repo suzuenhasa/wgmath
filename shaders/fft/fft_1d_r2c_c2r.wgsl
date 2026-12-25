@@ -15,6 +15,25 @@
 // ============================================================================
 
 const TWO_PI: f32 = 6.28318530717958647692;
+const INV_HALF_PI: f32 = 0.63661977236758134308;
+const HALF_PI_HI: f32 = 1.5703125;
+const HALF_PI_LO: f32 = 0.000483826794896619;
+
+// Full-24-bit (< 1 ULP) FP32 (cos, sin) via Cody-Waite octant reduction.
+fn exact_cossin(ang: f32) -> vec2<f32> {
+    let kf = round(ang * INV_HALF_PI);
+    let t = (ang - kf * HALF_PI_HI) - kf * HALF_PI_LO;
+    let t2 = t * t;
+    let c = fma(t2, fma(t2, fma(t2, fma(t2, 2.4801587e-5, -1.3888889e-3), 4.1666668e-2), -0.5), 1.0);
+    let s = t * fma(t2, fma(t2, fma(t2, fma(t2, 2.7557319e-6, -1.9841270e-4), 8.3333338e-3), -0.16666667), 1.0);
+    let q = u32(i32(kf) & 3);
+    switch (q) {
+        case 0u: { return vec2<f32>(c, s); }
+        case 1u: { return vec2<f32>(-s, c); }
+        case 2u: { return vec2<f32>(-c, -s); }
+        default: { return vec2<f32>(s, -c); }
+    }
+}
 
 struct R2cParams {
     n: u32,       // real signal length (power of 2, 64..4096)
@@ -87,7 +106,7 @@ fn fft_r2c_1d(
             let i1 = i0 + half_s;
 
             let ang = ang_step * f32(idx_j);
-            let w = vec2<f32>(cos(ang), sin(ang));
+            let w = exact_cossin(ang);
             let u = smem[i0];
             let v = cmul(w, smem[i1]);
             smem[i0] = u + v;
@@ -114,7 +133,7 @@ fn fft_r2c_1d(
         let even = 0.5 * vec2<f32>(zk.x + zmk.x, zk.y - zmk.y);
         let odd  = 0.5 * vec2<f32>(zk.y + zmk.y, zmk.x - zk.x);
         let ang = inv_n * f32(k);
-        let w = vec2<f32>(cos(ang), sin(ang));
+        let w = exact_cossin(ang);
         buf_out[out_base + k] = (even + cmul(w, odd)) * scale;
         k = k + 256u;
     }
@@ -156,7 +175,7 @@ fn fft_c2r_1d(
             let even = 0.5 * vec2<f32>(xk.x + xmk.x, xk.y - xmk.y);
             let diff = 0.5 * vec2<f32>(xk.x - xmk.x, xk.y + xmk.y);
             let ang = pos_inv_n * f32(k);
-            let w = vec2<f32>(cos(ang), sin(ang));
+            let w = exact_cossin(ang);
             let odd = cmul(w, diff);
             zk = even + vec2<f32>(-odd.y, odd.x);
         }
@@ -182,7 +201,7 @@ fn fft_c2r_1d(
             let i1 = i0 + half_s;
 
             let ang = ang_step * f32(idx_j);
-            let w = vec2<f32>(cos(ang), sin(ang));
+            let w = exact_cossin(ang);
             let u = smem[i0];
             let v = cmul(w, smem[i1]);
             smem[i0] = u + v;

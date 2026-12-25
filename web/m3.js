@@ -990,21 +990,26 @@ export async function runMilestone3Suite(ctx, onProgress) {
     rdX.unmap(); rdSt.unmap();
 
     const rNormEnd = Math.sqrt(Math.max(0, st[6] + st[7]));
-    const relRes = rNormEnd / bNorm;
-    let err2 = 0, t2 = 0;
-    for (let i = 0; i < N; i++) {
-      err2 += (xSol[i] - xTrue[i]) ** 2;
-      t2 += xTrue[i] * xTrue[i];
+    const relResRecursive = rNormEnd / bNorm;
+    let trueRes2 = 0, err2 = 0, t2 = 0;
+    for (let r = 0; r < N; r++) {
+      let ax = 0;
+      for (let k = p64.rowPtr[r]; k < p64.rowPtr[r + 1]; k++) ax += p64.vals[k] * xSol[p64.colIdx[k]];
+      const dr = bHost[r] - ax;
+      trueRes2 += dr * dr;
+      err2 += (xSol[r] - xTrue[r]) ** 2;
+      t2 += xTrue[r] * xTrue[r];
     }
+    const trueRelRes = Math.sqrt(trueRes2) / bNorm;
     const relSolErr = Math.sqrt(err2 / t2);
 
     [bufSoff, bufSci, bufSvl, bufInvD, bufB, bufZero, bufX, bufR, bufZ, bufP, bufAp, bufPart, bufState, bufParSell, bufParPcg, rdX, rdSt].forEach((b) => b.destroy());
 
     report.pcg_262k = {
       unknowns: N, iters, msPerIter: timing.medianMs / iters,
-      relRes, relSolErr, ...timing,
+      relRes: trueRelRes, relResRecursive, relSolErr, ...timing,
     };
-    log(`[wgSPARSE PCG 262k PDE (${iters} iters)] ${timing.medianMs.toFixed(2)} ms total (${(timing.medianMs / iters).toFixed(3)} ms/iter), ||r||/||b||=${fmtSci(relRes)}, ||x-x*||/||x*||=${fmtSci(relSolErr)}`);
+    log(`[wgSPARSE PCG 262k PDE (${iters} iters)] ${timing.medianMs.toFixed(2)} ms total (${(timing.medianMs / iters).toFixed(3)} ms/iter), true ||b-Ax||/||b||=${fmtSci(trueRelRes)} (recursive=${fmtSci(relResRecursive)}), ||x-x*||/||x*||=${fmtSci(relSolErr)}`);
   }
 
   onProgress("6/6 Milestone 3 wgSPARSE Tier 1 complete! Check your scores vs. NVIDIA cuSPARSE & click 'Copy M3 JSON'!");

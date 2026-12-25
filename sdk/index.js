@@ -102,6 +102,16 @@ export function csrToSell32(rows, rowPtr, colIdx, vals) {
       }
     }
   }
+  function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
   return { rows, numSlices, sliceOff, sellCol, sellVal, sellLen };
 }
 
@@ -138,6 +148,16 @@ export function analyzeLevelSets(rows, lowerRowPtr, lowerColIdx) {
   for (let r = 0; r < rows; r++) {
     levelRows[cursor[rowLevel[r]]++] = r;
   }
+  function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
   return { rows, numLevels, levelPtr, levelCounts, levelRows, rowLevel };
 }
 
@@ -270,6 +290,16 @@ export function parseEinsumPlan(expr, shapeA, shapeB) {
   const permB = permFor(bModes, targetB);
   const permC = permFor(targetC, oModes);
 
+  function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
   return {
     expr: cleaned,
     batchModes, freeAModes, freeBModes, contractModes,
@@ -345,6 +375,16 @@ export async function requestOptimalDevice(options = {}) {
   } catch {
     device = await adapter.requestDevice({ requiredFeatures });
   }
+  function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
   return { adapter, device, features: requiredFeatures };
 }
 
@@ -421,7 +461,17 @@ export function createWgNum(device, options = {}) {
    */
   async function detectDf64Capabilities() {
     if (typeof options.useFma === "boolean") {
-      return {
+      function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
+  return {
         hasFusedFma: options.useFma,
         hasGuardedTwoSum: true,
         dekkerFallbackSafe: true,
@@ -467,7 +517,17 @@ export function createWgNum(device, options = {}) {
         const guardSumLo = f32[3];
         const dekkerProdLo = f32[5];
         const fmaProdLo = f32[7];
-        return {
+        function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
+  return {
           hasFusedFma: Math.abs(fmaProdLo - expectedProdLo) < 1e-12,
           hasGuardedTwoSum: Math.abs(guardSumLo - expectedSumLo) < 1e-12,
           dekkerFallbackSafe: Math.abs(dekkerProdLo - expectedProdLo) < 1e-12,
@@ -476,7 +536,17 @@ export function createWgNum(device, options = {}) {
           source: "gpu-canary",
         };
       } catch (_err) {
-        return {
+        function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
+  return {
           hasFusedFma: false,
           hasGuardedTwoSum: true,
           dekkerFallbackSafe: true,
@@ -671,6 +741,16 @@ export function createWgNum(device, options = {}) {
     },
   };
 
+  function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
   return {
     device,
     getSource,
@@ -793,15 +873,17 @@ export function createWgNum(device, options = {}) {
         return u;
       },
 
-      async encodeDotDf64Pass1(encoder, { n, X, Y, partials, numWorkgroups }) {
+      async encodeDotDf64Pass1(encoder, { n, X, Y, partials, numWorkgroups, useFma }) {
         if (!Number.isInteger(n) || n <= 0 || (n & 3) !== 0) {
           throw new RangeError(`encodeDotDf64Pass1: n must be a positive multiple of 4 (got ${n})`);
         }
+        const effectiveFma = await resolveUseFma(useFma);
         const nVec4 = n >>> 2;
         const wgs = numWorkgroups ?? Math.min(256, Math.ceil(nVec4 / 256));
         const pipe = await getPipeline("blas", "level1_vec", "dot_df64_pass1");
         const ab = new ArrayBuffer(16), dv = new DataView(ab);
-        dv.setUint32(0, nVec4, true); dv.setFloat32(4, 1.0, true); dv.setFloat32(8, 0.0, true); dv.setUint32(12, 0, true);
+        dv.setUint32(0, nVec4, true); dv.setFloat32(4, 1.0, true); dv.setFloat32(8, 0.0, true);
+        dv.setUint32(12, effectiveFma ? 1 : 0, true);
         const u = makeUniform(new Uint8Array(ab));
         const bg = device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
@@ -810,6 +892,139 @@ export function createWgNum(device, options = {}) {
             { binding: 1, resource: { buffer: X } },
             { binding: 2, resource: { buffer: Y } },
             { binding: 3, resource: { buffer: partials } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(wgs);
+        pass.end();
+        u.numWorkgroups = wgs;
+        return u;
+      },
+
+      async encodeGemv(encoder, { M, N, A, x, y, trans = false, alpha = 1.0, beta = 0.0, ldA = N }) {
+        const pipe = await getPipeline("blas", "level2_gemv_ger", trans ? "gemv_t" : "gemv_n");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, M, true); dv.setUint32(4, N, true); dv.setUint32(8, ldA, true); dv.setUint32(12, 0, true);
+        dv.setFloat32(16, alpha, true); dv.setFloat32(20, beta, true); dv.setFloat32(24, 0.0, true); dv.setUint32(28, 0, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: x } },
+            { binding: 3, resource: { buffer: y } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(trans ? Math.ceil(N / 256) : Math.ceil(M / 8));
+        pass.end();
+        return u;
+      },
+
+      async encodeGer(encoder, { M, N, A, x, y, alpha = 1.0, ldA = N }) {
+        const pipe = await getPipeline("blas", "level2_gemv_ger", "ger");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, M, true); dv.setUint32(4, N, true); dv.setUint32(8, ldA, true); dv.setUint32(12, 0, true);
+        dv.setFloat32(16, alpha, true); dv.setFloat32(20, 0.0, true); dv.setFloat32(24, 0.0, true); dv.setUint32(28, 0, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: A } },
+            { binding: 2, resource: { buffer: x } },
+            { binding: 3, resource: { buffer: y } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(N / 16), Math.ceil(M / 16));
+        pass.end();
+        return u;
+      },
+
+      async encodeScal(encoder, { n, alpha, x }) {
+        const pipe = await getPipeline("blas", "level2_gemv_ger", "scal");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true); dv.setFloat32(16, alpha, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 2, resource: { buffer: x } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.min(32768, Math.ceil(n / 256)));
+        pass.end();
+        return u;
+      },
+
+      async encodeNrm2Pass1(encoder, { n, x, partials, numWorkgroups, useFma }) {
+        const effectiveFma = await resolveUseFma(useFma);
+        const wgs = numWorkgroups ?? Math.min(256, Math.max(1, Math.ceil(n / 256)));
+        const pipe = await getPipeline("blas", "level2_gemv_ger", "nrm2_asum_pass1");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true); dv.setUint32(12, 0, true);
+        dv.setFloat32(24, 0.0, true); dv.setUint32(28, effectiveFma ? 1 : 0, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 2, resource: { buffer: x } },
+            { binding: 4, resource: { buffer: partials } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(wgs);
+        pass.end();
+        u.numWorkgroups = wgs;
+        return u;
+      },
+
+      async encodeAsumPass1(encoder, { n, x, partials, numWorkgroups }) {
+        const wgs = numWorkgroups ?? Math.min(256, Math.max(1, Math.ceil(n / 256)));
+        const pipe = await getPipeline("blas", "level2_gemv_ger", "nrm2_asum_pass1");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true); dv.setUint32(12, 1, true);
+        dv.setFloat32(24, 0.0, true); dv.setUint32(28, 0, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 2, resource: { buffer: x } },
+            { binding: 4, resource: { buffer: partials } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(wgs);
+        pass.end();
+        u.numWorkgroups = wgs;
+        return u;
+      },
+
+      async encodeIamaxPass1(encoder, { n, x, maxVals, maxIdx, numWorkgroups }) {
+        const wgs = numWorkgroups ?? Math.min(256, Math.max(1, Math.ceil(n / 256)));
+        const pipe = await getPipeline("blas", "level2_gemv_ger", "iamax_pass1");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, n, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 2, resource: { buffer: x } },
+            { binding: 3, resource: { buffer: maxVals } },
+            { binding: 5, resource: { buffer: maxIdx } },
           ],
         });
         const pass = encoder.beginComputePass();
@@ -848,6 +1063,7 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodeTrsmRltDiag(encoder, { M, nb, L, B, XPanel, ldL, ldB, offL = 0, offB = 0, alpha = 1.0 }) {
+        assertWorkgroupStorage("encodeTrsmRltDiag", 24704);
         if (!Number.isInteger(nb) || nb < 1 || nb > 64) {
           throw new RangeError(`encodeTrsmRltDiag: nb must be in 1..64 (got ${nb})`);
         }
@@ -929,6 +1145,7 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodeGesvdjBatched16(encoder, { batch, A, U, S, V, sweeps = 7 }) {
+        assertWorkgroupStorage("encodeGesvdjBatched16", 18496);
         const pipe = await getPipeline("solver", "gesvdj_batched_16");
         const u = makeUniform(new Uint32Array([batch, sweeps, 0, 0]));
         const bg = device.createBindGroup({
@@ -982,6 +1199,7 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodePotrfDiag64(encoder, { nb, ldA, offA = 0, stepJ = 0, A, LDiag, info }) {
+        assertWorkgroupStorage("encodePotrfDiag64", 16656);
         if (!Number.isInteger(nb) || nb < 1 || nb > 64) throw new RangeError(`encodePotrfDiag64: nb must be in 1..64`);
         const pipe = await getPipeline("solver", "potrf_diag_64");
         const u = makeUniform(new Uint32Array([nb, ldA, offA, stepJ]));
@@ -1030,6 +1248,7 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodeStrsmLlnUnit64(encoder, { nb, rem, ldA, offA = 0, LDiag, A, UPanel }) {
+        assertWorkgroupStorage("encodeStrsmLlnUnit64", 24832);
         if (!Number.isInteger(nb) || nb < 1 || nb > 64) throw new RangeError(`encodeStrsmLlnUnit64: nb must be in 1..64`);
         const pipe = await getPipeline("solver", "strsm_lln_unit_64");
         const u = makeUniform(new Uint32Array([nb, rem, ldA, offA]));
@@ -1063,6 +1282,7 @@ export function createWgNum(device, options = {}) {
       },
 
       async encodeQrApplyTw(encoder, { rows, rem, ldA, offA = 0, VPanel, TMat, A, WPanel }) {
+        assertWorkgroupStorage("encodeQrApplyTw", 16768);
         const pipe = await getPipeline("solver", "qr_apply_tw");
         const u = makeUniform(new Uint32Array([rows, rem, ldA, offA]));
         const bg = device.createBindGroup({
@@ -1166,7 +1386,17 @@ export function createWgNum(device, options = {}) {
         });
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(1); pass.end();
-        return { destroy() {} };
+        function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
+  return { destroy() {} };
       },
     },
 
@@ -1374,6 +1604,183 @@ export function createWgNum(device, options = {}) {
         pass.dispatchWorkgroups(Math.ceil(nnz / 256));
         pass.end();
         return u;
+      },
+
+      /**
+       * Turnkey GPU Jacobi-Preconditioned Conjugate Gradient solver for SPD CSR matrices A*x = b.
+       * Uses auto-canary df64 inner products (Dekker fallback on unfused-FMA devices), periodic
+       * residual replacement (`r = b - A*x` every `refreshEvery` iterations), and ALWAYS computes
+       * a fresh SpMV true residual `||b - A*x||_2 / ||b||_2` on exit!
+       */
+      async solvePcgJacobi({ rows, rowPtr, colIdx, vals, b, invDiag, x, maxIters = 120, refreshEvery = 40, useFma }) {
+        const effectiveFma = await resolveUseFma(useFma);
+        const wgRed = Math.min(256, Math.max(1, Math.ceil(rows / 256)));
+        const wgVec = Math.min(16384, Math.ceil(rows / 256));
+        const [pipeSpmv, pInit, pRedIni, pPap, pRedPap, pUpdXr, pRedRz, pUpdP, pNrm] = await Promise.all([
+          getPipeline("sparse", "spmv_csr", "spmv_csr_scalar"),
+          getPipeline("sparse", "pcg_ops", "pcg_init"),
+          getPipeline("sparse", "pcg_ops", "pcg_reduce_init"),
+          getPipeline("sparse", "pcg_ops", "pcg_dot_pap"),
+          getPipeline("sparse", "pcg_ops", "pcg_reduce_pap"),
+          getPipeline("sparse", "pcg_ops", "pcg_update_xr_dot"),
+          getPipeline("sparse", "pcg_ops", "pcg_reduce_rz_beta"),
+          getPipeline("sparse", "pcg_ops", "pcg_update_p"),
+          getPipeline("blas", "level2_gemv_ger", "nrm2_asum_pass1"),
+        ]);
+
+        const S = GPUBufferUsage.STORAGE, CD = GPUBufferUsage.COPY_DST, CS = GPUBufferUsage.COPY_SRC;
+        const bufR = device.createBuffer({ size: rows * 4, usage: S | CD | CS });
+        const bufZ = device.createBuffer({ size: rows * 4, usage: S });
+        const bufP = device.createBuffer({ size: rows * 4, usage: S });
+        const bufAp = device.createBuffer({ size: rows * 4, usage: S });
+        const bufPart = device.createBuffer({ size: wgRed * 16, usage: S });
+        const bufState = device.createBuffer({ size: 48, usage: S | CS });
+        const bufNrm = device.createBuffer({ size: wgRed * 8, usage: S | CS });
+        const rdState = device.createBuffer({ size: 48, usage: CD | GPUBufferUsage.MAP_READ });
+        const rdNrm = device.createBuffer({ size: wgRed * 8, usage: CD | GPUBufferUsage.MAP_READ });
+        const rdBNrm = device.createBuffer({ size: wgRed * 8, usage: CD | GPUBufferUsage.MAP_READ });
+
+        const abPcg = new ArrayBuffer(16), dvP = new DataView(abPcg);
+        dvP.setUint32(0, rows, true); dvP.setUint32(4, wgRed, true);
+        dvP.setFloat32(8, 0.0, true); dvP.setUint32(12, effectiveFma ? 1 : 0, true);
+        const uPcg = makeUniform(new Uint8Array(abPcg));
+
+        const abSp1 = new ArrayBuffer(16), dvS1 = new DataView(abSp1);
+        dvS1.setUint32(0, rows, true); dvS1.setFloat32(4, 1.0, true); dvS1.setFloat32(8, 0.0, true);
+        const uSpPos = makeUniform(new Uint8Array(abSp1));
+
+        const abSpRes = new ArrayBuffer(16), dvSR = new DataView(abSpRes);
+        dvSR.setUint32(0, rows, true); dvSR.setFloat32(4, -1.0, true); dvSR.setFloat32(8, 1.0, true); // r = -1*A*x + 1*r (= b - A*x)
+        const uSpRes = makeUniform(new Uint8Array(abSpRes));
+
+        const abNrm = new ArrayBuffer(32), dvN = new DataView(abNrm);
+        dvN.setUint32(0, rows, true); dvN.setUint32(12, 0, true);
+        dvN.setFloat32(24, 0.0, true); dvN.setUint32(28, effectiveFma ? 1 : 0, true);
+        const uNrm = makeUniform(new Uint8Array(abNrm));
+
+        const bgSpmv = device.createBindGroup({ layout: pipeSpmv.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uSpPos } }, { binding: 1, resource: { buffer: rowPtr } },
+          { binding: 2, resource: { buffer: colIdx } }, { binding: 3, resource: { buffer: vals } },
+          { binding: 4, resource: { buffer: bufP } },   { binding: 5, resource: { buffer: bufAp } },
+        ]});
+        const bgTrueRes = device.createBindGroup({ layout: pipeSpmv.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uSpRes } }, { binding: 1, resource: { buffer: rowPtr } },
+          { binding: 2, resource: { buffer: colIdx } }, { binding: 3, resource: { buffer: vals } },
+          { binding: 4, resource: { buffer: x } },      { binding: 5, resource: { buffer: bufR } },
+        ]});
+        const bgInit = device.createBindGroup({ layout: pInit.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 2, resource: { buffer: bufR } },
+          { binding: 3, resource: { buffer: bufZ } }, { binding: 4, resource: { buffer: bufP } },
+          { binding: 6, resource: { buffer: invDiag } }, { binding: 7, resource: { buffer: bufPart } },
+        ]});
+        const bgRedIni = device.createBindGroup({ layout: pRedIni.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 7, resource: { buffer: bufPart } }, { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgPap = device.createBindGroup({ layout: pPap.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 4, resource: { buffer: bufP } },
+          { binding: 5, resource: { buffer: bufAp } }, { binding: 7, resource: { buffer: bufPart } },
+        ]});
+        const bgRedPap = device.createBindGroup({ layout: pRedPap.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 7, resource: { buffer: bufPart } }, { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgUpdXr = device.createBindGroup({ layout: pUpdXr.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 1, resource: { buffer: x } },
+          { binding: 2, resource: { buffer: bufR } }, { binding: 3, resource: { buffer: bufZ } },
+          { binding: 4, resource: { buffer: bufP } }, { binding: 5, resource: { buffer: bufAp } },
+          { binding: 6, resource: { buffer: invDiag } }, { binding: 7, resource: { buffer: bufPart } },
+          { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgRedRz = device.createBindGroup({ layout: pRedRz.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 7, resource: { buffer: bufPart } }, { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgUpdP = device.createBindGroup({ layout: pUpdP.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uPcg } }, { binding: 3, resource: { buffer: bufZ } },
+          { binding: 4, resource: { buffer: bufP } }, { binding: 8, resource: { buffer: bufState } },
+        ]});
+        const bgNrmB = device.createBindGroup({ layout: pNrm.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uNrm } }, { binding: 2, resource: { buffer: b } }, { binding: 4, resource: { buffer: bufNrm } },
+        ]});
+        const bgNrmR = device.createBindGroup({ layout: pNrm.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uNrm } }, { binding: 2, resource: { buffer: bufR } }, { binding: 4, resource: { buffer: bufNrm } },
+        ]});
+
+        try {
+          const enc = device.createCommandEncoder({ label: "wgnum:solvePcgJacobi" });
+          // Compute ||b||_2^2 in df64
+          let pass = enc.beginComputePass();
+          pass.setPipeline(pNrm); pass.setBindGroup(0, bgNrmB); pass.dispatchWorkgroups(wgRed); pass.end();
+          enc.copyBufferToBuffer(bufNrm, 0, rdBNrm, 0, wgRed * 8);
+
+          // Initial true residual r = b - A*x
+          enc.copyBufferToBuffer(b, 0, bufR, 0, rows * 4);
+          pass = enc.beginComputePass();
+          pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgTrueRes); pass.dispatchWorkgroups(wgVec); pass.end();
+          pass = enc.beginComputePass();
+          pass.setPipeline(pInit); pass.setBindGroup(0, bgInit); pass.dispatchWorkgroups(wgRed); pass.end();
+          pass = enc.beginComputePass();
+          pass.setPipeline(pRedIni); pass.setBindGroup(0, bgRedIni); pass.dispatchWorkgroups(1); pass.end();
+
+          for (let it = 0; it < maxIters; it++) {
+            pass = enc.beginComputePass();
+            pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgSpmv); pass.dispatchWorkgroups(wgVec); pass.end();
+            pass = enc.beginComputePass();
+            pass.setPipeline(pPap); pass.setBindGroup(0, bgPap); pass.dispatchWorkgroups(wgRed); pass.end();
+            pass = enc.beginComputePass();
+            pass.setPipeline(pRedPap); pass.setBindGroup(0, bgRedPap); pass.dispatchWorkgroups(1); pass.end();
+            pass = enc.beginComputePass();
+            pass.setPipeline(pUpdXr); pass.setBindGroup(0, bgUpdXr); pass.dispatchWorkgroups(wgRed); pass.end();
+            pass = enc.beginComputePass();
+            pass.setPipeline(pRedRz); pass.setBindGroup(0, bgRedRz); pass.dispatchWorkgroups(1); pass.end();
+            pass = enc.beginComputePass();
+            pass.setPipeline(pUpdP); pass.setBindGroup(0, bgUpdP); pass.dispatchWorkgroups(wgVec); pass.end();
+
+            // Periodic true residual replacement (eliminates recursive residual drift!)
+            if (refreshEvery > 0 && (it + 1) < maxIters && ((it + 1) % refreshEvery) === 0) {
+              enc.copyBufferToBuffer(b, 0, bufR, 0, rows * 4);
+              pass = enc.beginComputePass();
+              pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgTrueRes); pass.dispatchWorkgroups(wgVec); pass.end();
+              pass = enc.beginComputePass();
+              pass.setPipeline(pInit); pass.setBindGroup(0, bgInit); pass.dispatchWorkgroups(wgRed); pass.end();
+              pass = enc.beginComputePass();
+              pass.setPipeline(pRedIni); pass.setBindGroup(0, bgRedIni); pass.dispatchWorkgroups(1); pass.end();
+            }
+          }
+
+          // Snapshot recursive state before final true residual SpMV
+          enc.copyBufferToBuffer(bufState, 0, rdState, 0, 48);
+
+          // Mandatory fresh SpMV true residual r_true = b - A*x -> df64 norm!
+          enc.copyBufferToBuffer(b, 0, bufR, 0, rows * 4);
+          pass = enc.beginComputePass();
+          pass.setPipeline(pipeSpmv); pass.setBindGroup(0, bgTrueRes); pass.dispatchWorkgroups(wgVec); pass.end();
+          pass = enc.beginComputePass();
+          pass.setPipeline(pNrm); pass.setBindGroup(0, bgNrmR); pass.dispatchWorkgroups(wgRed); pass.end();
+          enc.copyBufferToBuffer(bufNrm, 0, rdNrm, 0, wgRed * 8);
+
+          device.queue.submit([enc.finish()]);
+          await Promise.all([
+            rdState.mapAsync(GPUMapMode.READ),
+            rdBNrm.mapAsync(GPUMapMode.READ),
+            rdNrm.mapAsync(GPUMapMode.READ),
+          ]);
+          const st = new Float32Array(rdState.getMappedRange().slice(0));
+          const bPart = new Float32Array(rdBNrm.getMappedRange().slice(0));
+          const rPart = new Float32Array(rdNrm.getMappedRange().slice(0));
+          rdState.unmap(); rdBNrm.unmap(); rdNrm.unmap();
+
+          let bNorm2 = 0, rTrue2 = 0;
+          for (let i = 0; i < wgRed; i++) {
+            bNorm2 += bPart[2 * i] + bPart[2 * i + 1];
+            rTrue2 += rPart[2 * i] + rPart[2 * i + 1];
+          }
+          const bNorm = Math.sqrt(Math.max(bNorm2, 0));
+          const denom = Math.max(bNorm, 1e-30);
+          const trueRelRes = Math.sqrt(Math.max(rTrue2, 0)) / denom;
+          const recursiveRelRes = Math.sqrt(Math.max(st[6] + st[7], 0)) / denom;
+          return { iterations: maxIters, trueRelRes, recursiveRelRes, bNorm };
+        } finally {
+          [bufR, bufZ, bufP, bufAp, bufPart, bufState, bufNrm, rdState, rdNrm, rdBNrm, uPcg, uSpPos, uSpRes, uNrm].forEach((buf) => buf.destroy());
+        }
       },
     },
 
@@ -1809,7 +2216,17 @@ export function createWgNum(device, options = {}) {
         const { N, Cin, Hin, Win, Cout = Cin, Kh = 3, Kw = 3, strideH = 1, strideW = 1, padH = 1, padW = 1, dilH = 1, dilW = 1, act = 0 } = opts;
         const Hout = opts.Hout ?? Math.floor((Hin + 2 * padH - dilH * (Kh - 1) - 1) / strideH) + 1;
         const Wout = opts.Wout ?? Math.floor((Win + 2 * padW - dilW * (Kw - 1) - 1) / strideW) + 1;
-        return {
+        function assertWorkgroupStorage(fnName, requiredBytes) {
+    const lim = device.limits?.maxComputeWorkgroupStorageSize;
+    if (typeof lim === "number" && lim < requiredBytes) {
+      throw new RangeError(
+        `${fnName}: requires ${requiredBytes} bytes of workgroup storage, but this GPUDevice only allows ${lim} bytes. ` +
+        `Create the device with requestOptimalDevice() (or request maxComputeWorkgroupStorageSize >= ${requiredBytes}).`
+      );
+    }
+  }
+
+  return {
           Hout, Wout,
           uni: makeUniform(new Uint32Array([N, Cin, Hin, Win, Cout, Hout, Wout, Kh, Kw, strideH, strideW, padH, padW, dilH, dilW, act])),
         };
@@ -2168,10 +2585,11 @@ export function createWgNum(device, options = {}) {
 
     /** Encode wgGRAPH (cuGraph parity: Frontier BFS, Weighted SSSP, PageRank, Connected Components, Triangle Count & Jaccard). */
     graph: {
-      _packG({ nVerts, nnz = 0, level = 0, alpha = 0.85 }) {
+      _packG({ nVerts, nnz = 0, level = 0, alpha = 0.85, danglingMass = 0.0 }) {
         const ab = new ArrayBuffer(32), dv = new DataView(ab);
         dv.setUint32(0, nVerts, true); dv.setUint32(4, nnz, true); dv.setUint32(8, level, true); dv.setUint32(12, 0, true);
-        dv.setFloat32(16, alpha, true); dv.setFloat32(20, (1.0 - alpha) / Math.max(nVerts, 1), true);
+        dv.setFloat32(16, alpha, true);
+        dv.setFloat32(20, (1.0 - alpha + alpha * danglingMass) / Math.max(nVerts, 1), true);
         return makeUniform(new Uint8Array(ab));
       },
 
@@ -2207,9 +2625,9 @@ export function createWgNum(device, options = {}) {
         return u;
       },
 
-      async encodePageRankStep(encoder, { nVerts, alpha = 0.85, rowPtr, colInd, edgeW, rankIn, rankOut }) {
+      async encodePageRankStep(encoder, { nVerts, alpha = 0.85, danglingMass = 0.0, rowPtr, colInd, edgeW, rankIn, rankOut }) {
         const pipe = await getPipeline("graph", "graph_traverse", "pagerank_pull_step");
-        const u = this._packG({ nVerts, alpha });
+        const u = this._packG({ nVerts, alpha, danglingMass });
         const bg = device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
           entries: [
@@ -2223,9 +2641,9 @@ export function createWgNum(device, options = {}) {
         return u;
       },
 
-      async encodePageRankSell32Step(encoder, { nVerts, alpha = 0.85, sliceOff, sellCol, sellVal, rankIn, rankOut }) {
+      async encodePageRankSell32Step(encoder, { nVerts, alpha = 0.85, danglingMass = 0.0, sliceOff, sellCol, sellVal, rankIn, rankOut }) {
         const pipe = await getPipeline("graph", "graph_traverse", "pagerank_sell32_step");
-        const u = this._packG({ nVerts, alpha });
+        const u = this._packG({ nVerts, alpha, danglingMass });
         const bg = device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
           entries: [
