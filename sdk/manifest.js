@@ -23,7 +23,7 @@ export const SHADER_MANIFEST = {
     ssyrk_lower:      { path: "blas/ssyrk_lower.wgsl",      entryPoints: ["main"] },
     strsm_rlt_diag:   { path: "blas/strsm_rlt_diag.wgsl",   entryPoints: ["main"] },
     q4_linear:        { path: "blas/q4_linear.wgsl",        entryPoints: ["q4_gemv", "q4_gate_up_swiglu", "q4_gemm", "q4_embed"] },
-    q4_linear_subgroups: { path: "blas/q4_linear_subgroups.wgsl", entryPoints: ["q4_gemv_sg", "q4_gate_up_swiglu_sg", "q4_gemv_w32_sg", "q4_gate_up_swiglu_w32_sg"], optionalFeature: "subgroups" },
+    q4_linear_subgroups: { path: "blas/q4_linear_subgroups.wgsl", entryPoints: ["q4_gemv_sg", "q4_gate_up_swiglu_sg", "q4_gemv_w32_sg", "q4_gemv_w32_r8_sg", "q4_gate_up_swiglu_w32_sg", "q4_rmsnorm_gate_up_swiglu_w32_sg"], optionalFeature: "subgroups" },
   },
   solver: {
     polar3x3_batched: { path: "solver/polar3x3_batched.wgsl", entryPoints: ["main"] },
@@ -82,6 +82,7 @@ export const SHADER_MANIFEST = {
     pool2d:           { path: "dnn/pool2d.wgsl",            entryPoints: ["main"] },
     activation:       { path: "dnn/activation.wgsl",        entryPoints: ["main"] },
     flash_attention:  { path: "dnn/flash_attention.wgsl",   entryPoints: ["main", "fa2_d32", "fa2_d64", "fa2_d128", "fa2_d32_lse", "fa2_d64_lse", "fa2_d128_lse", "fa2_d32_decode", "fa2_d64_decode", "fa2_d128_decode"] },
+    flash_attention_subgroups: { path: "dnn/flash_attention_subgroups.wgsl", entryPoints: ["fa2_d128_decode_w32_sg"], optionalFeature: "subgroups" },
     dnn_training:     { path: "dnn/dnn_training.wgsl",      entryPoints: ["layernorm_backward_dx", "layernorm_backward_dgb", "swiglu_backward", "pool2d_backward", "batchnorm2d_backward_dgb", "batchnorm2d_backward_dx", "dropout_fwd_bwd", "fa2_bwd_dq", "fa2_bwd_dkv"] },
     rope_kv:          { path: "dnn/rope_kv.wgsl",           entryPoints: ["rope_kv_scatter", "head_merge", "apply_rep_penalty", "logit_argmax_reduce", "qk_norm_rope_kv"] },
   },

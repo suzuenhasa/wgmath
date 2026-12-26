@@ -105,6 +105,7 @@ pub mod dnn {
     pub const POOL2D: &str = include_str!("../shaders/dnn/pool2d.wgsl");
     pub const ACTIVATION: &str = include_str!("../shaders/dnn/activation.wgsl");
     pub const FLASH_ATTENTION: &str = include_str!("../shaders/dnn/flash_attention.wgsl");
+    pub const FLASH_ATTENTION_SUBGROUPS: &str = include_str!("../shaders/dnn/flash_attention_subgroups.wgsl");
     pub const DNN_TRAINING: &str = include_str!("../shaders/dnn/dnn_training.wgsl");
     pub const ROPE_KV: &str = include_str!("../shaders/dnn/rope_kv.wgsl");
 }
