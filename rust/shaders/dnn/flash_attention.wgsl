@@ -43,7 +43,8 @@ struct FlashAttnParams {
 var<workgroup> Ks: array<vec4<f32>, 256>; // 4 KB (16x8 for D=32, 16x16 for D=64, 8x32 for D=128)
 var<workgroup> Vs: array<vec4<f32>, 256>; // 4 KB
 var<workgroup> sm_m: array<f32, 64>;      // 256 B (decode parallel softmax merge)
-var<workgroup> sm_l: array<f32, 64>;      // 256 B (8.5 KB total SMEM < 16 KiB!)
+var<workgroup> sm_l: array<f32, 64>;      // 256 B
+var<workgroup> sm_dot: array<f32, 128>;   // 512 B (coalesced 4-warp D=128 decode -> 9.0 KB total < 16 KiB!)
 
 fn visible_k_count(q_idx: u32) -> u32 {
   if (fp.causal_mode == 0u) {
@@ -629,11 +630,17 @@ fn fa2_d64_decode(@builtin(workgroup_id) wgid: vec3<u32>, @builtin(local_invocat
   reduce_decode_chunk4(tid, o3 * ml.x, ml.y, q_base + 12u);
 }
 
-@compute @workgroup_size(64, 1, 1)
+// Coalesced 4-Warp D=128 FlashDecoding:
+//   - 4 warps of 32 lanes (128 threads/WG) process 4 KV positions in parallel
+//   - All 32 lanes of a warp load K[k, 0..31] & V[k, 0..31] 100% CONTIGUOUSLY (zero 512-byte stride!)
+//   - Only 1 vec4<f32> Q + 1 vec4<f32> O register per thread (~16 regs/thread -> 100% occupancy!)
+@compute @workgroup_size(128, 1, 1)
 fn fa2_d128_decode(@builtin(workgroup_id) wgid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
   let bh = wgid.z;
   if (bh >= fp.batch_heads) { return; }
   let tid = lid.x;
+  let warp = tid >> 5u; // 0..3
+  let lane = tid & 31u; // 0..31 (1 vec4<f32> of D=128)
   let gqa = max(fp.gqa_ratio, 1u);
   let kv_bh = bh / gqa;
   let kv_s = select(fp.kv_stride, fp.seq_k, fp.kv_stride == 0u);
@@ -642,64 +649,57 @@ fn fa2_d128_decode(@builtin(workgroup_id) wgid: vec3<u32>, @builtin(local_invoca
   let sc = fp.scale;
   let vis_k = visible_k_count(0u);
 
-  // Cache scaled Q[0..31] into Vs[0..31] (shared across all 64 threads -> zero register pressure!)
-  if (tid < 32u) {
-    Vs[tid] = Q[q_base + tid] * sc;
-  }
-  workgroupBarrier();
-
-  let z4 = vec4<f32>(0.0);
-  var o0 = mat4x4<f32>(z4, z4, z4, z4);
-  var o1 = mat4x4<f32>(z4, z4, z4, z4);
-  var o2 = mat4x4<f32>(z4, z4, z4, z4);
-  var o3 = mat4x4<f32>(z4, z4, z4, z4);
-  var o4 = mat4x4<f32>(z4, z4, z4, z4);
-  var o5 = mat4x4<f32>(z4, z4, z4, z4);
-  var o6 = mat4x4<f32>(z4, z4, z4, z4);
-  var o7 = mat4x4<f32>(z4, z4, z4, z4);
+  let q_val = Q[q_base + lane] * sc;
+  var o_val = vec4<f32>(0.0);
   var m_i: f32 = -3.402823e38;
   var l_i: f32 = 0.0;
 
-  for (var k: u32 = tid; k < vis_k; k = k + 64u) {
-    let kb = kv_base + k * 32u;
-    var s: f32 = 0.0;
-    for (var d: u32 = 0u; d < 32u; d = d + 4u) {
-      s = s + (dot(Vs[d + 0u], K[kb + d + 0u]) + dot(Vs[d + 1u], K[kb + d + 1u]))
-            + (dot(Vs[d + 2u], K[kb + d + 2u]) + dot(Vs[d + 3u], K[kb + d + 3u]));
+  let num_steps = (vis_k + 3u) >> 2u;
+  for (var step: u32 = 0u; step < num_steps; step = step + 1u) {
+    let k = step * 4u + warp;
+    let valid_k = k < vis_k;
+    let safe_k = min(k, fp.seq_k - 1u);
+    let kb = kv_base + safe_k * 32u + lane;
+
+    sm_dot[tid] = select(0.0, dot(q_val, K[kb]), valid_k);
+    workgroupBarrier();
+    if (lane < 16u) { sm_dot[tid] = sm_dot[tid] + sm_dot[tid + 16u]; }
+    workgroupBarrier();
+    if (lane < 8u)  { sm_dot[tid] = sm_dot[tid] + sm_dot[tid + 8u]; }
+    workgroupBarrier();
+    if (lane < 4u)  { sm_dot[tid] = sm_dot[tid] + sm_dot[tid + 4u]; }
+    workgroupBarrier();
+    if (lane < 2u)  { sm_dot[tid] = sm_dot[tid] + sm_dot[tid + 2u]; }
+    workgroupBarrier();
+
+    if (valid_k) {
+      let score = sm_dot[warp * 32u] + sm_dot[warp * 32u + 1u];
+      let m_new = max(m_i, score);
+      let alpha = select(0.0, exp(m_i - m_new), l_i > 0.0);
+      let p = exp(score - m_new);
+      o_val = fma(V[kb], vec4<f32>(p), o_val * alpha);
+      l_i = l_i * alpha + p;
+      m_i = m_new;
     }
-    let m_new = max(m_i, s);
-    let alpha = select(0.0, exp(m_i - m_new), l_i > 0.0);
-    let p = exp(s - m_new);
-    let vp = vec4<f32>(p);
-    o0 = o0 * alpha; o1 = o1 * alpha; o2 = o2 * alpha; o3 = o3 * alpha;
-    o4 = o4 * alpha; o5 = o5 * alpha; o6 = o6 * alpha; o7 = o7 * alpha;
-    o0[0] = fma(V[kb + 0u],  vp, o0[0]); o0[1] = fma(V[kb + 1u],  vp, o0[1]);
-    o0[2] = fma(V[kb + 2u],  vp, o0[2]); o0[3] = fma(V[kb + 3u],  vp, o0[3]);
-    o1[0] = fma(V[kb + 4u],  vp, o1[0]); o1[1] = fma(V[kb + 5u],  vp, o1[1]);
-    o1[2] = fma(V[kb + 6u],  vp, o1[2]); o1[3] = fma(V[kb + 7u],  vp, o1[3]);
-    o2[0] = fma(V[kb + 8u],  vp, o2[0]); o2[1] = fma(V[kb + 9u],  vp, o2[1]);
-    o2[2] = fma(V[kb + 10u], vp, o2[2]); o2[3] = fma(V[kb + 11u], vp, o2[3]);
-    o3[0] = fma(V[kb + 12u], vp, o3[0]); o3[1] = fma(V[kb + 13u], vp, o3[1]);
-    o3[2] = fma(V[kb + 14u], vp, o3[2]); o3[3] = fma(V[kb + 15u], vp, o3[3]);
-    o4[0] = fma(V[kb + 16u], vp, o4[0]); o4[1] = fma(V[kb + 17u], vp, o4[1]);
-    o4[2] = fma(V[kb + 18u], vp, o4[2]); o4[3] = fma(V[kb + 19u], vp, o4[3]);
-    o5[0] = fma(V[kb + 20u], vp, o5[0]); o5[1] = fma(V[kb + 21u], vp, o5[1]);
-    o5[2] = fma(V[kb + 22u], vp, o5[2]); o5[3] = fma(V[kb + 23u], vp, o5[3]);
-    o6[0] = fma(V[kb + 24u], vp, o6[0]); o6[1] = fma(V[kb + 25u], vp, o6[1]);
-    o6[2] = fma(V[kb + 26u], vp, o6[2]); o6[3] = fma(V[kb + 27u], vp, o6[3]);
-    o7[0] = fma(V[kb + 28u], vp, o7[0]); o7[1] = fma(V[kb + 29u], vp, o7[1]);
-    o7[2] = fma(V[kb + 30u], vp, o7[2]); o7[3] = fma(V[kb + 31u], vp, o7[3]);
-    l_i = l_i * alpha + p;
-    m_i = m_new;
+    workgroupBarrier();
   }
 
-  let ml = reduce_decode_ml(tid, m_i, l_i);
-  reduce_decode_chunk4(tid, o0 * ml.x, ml.y, q_base + 0u);
-  reduce_decode_chunk4(tid, o1 * ml.x, ml.y, q_base + 4u);
-  reduce_decode_chunk4(tid, o2 * ml.x, ml.y, q_base + 8u);
-  reduce_decode_chunk4(tid, o3 * ml.x, ml.y, q_base + 12u);
-  reduce_decode_chunk4(tid, o4 * ml.x, ml.y, q_base + 16u);
-  reduce_decode_chunk4(tid, o5 * ml.x, ml.y, q_base + 20u);
-  reduce_decode_chunk4(tid, o6 * ml.x, ml.y, q_base + 24u);
-  reduce_decode_chunk4(tid, o7 * ml.x, ml.y, q_base + 28u);
+  if (lane == 0u) {
+    sm_m[warp] = m_i;
+    sm_l[warp] = l_i;
+  }
+  workgroupBarrier();
+
+  let m_glob = max(max(sm_m[0u], sm_m[1u]), max(sm_m[2u], sm_m[3u]));
+  let w_s = select(0.0, exp(m_i - m_glob), l_i > 0.0);
+  Ks[warp * 32u + lane] = o_val * w_s;
+  if (lane == 0u) { sm_l[warp] = l_i * w_s; }
+  workgroupBarrier();
+
+  if (warp == 0u) {
+    let l_glob = (sm_l[0u] + sm_l[1u]) + (sm_l[2u] + sm_l[3u]);
+    let inv_l = select(0.0, 1.0 / l_glob, l_glob > 0.0);
+    let o_sum = (Ks[lane] + Ks[32u + lane]) + (Ks[64u + lane] + Ks[96u + lane]);
+    O[q_base + lane] = o_sum * inv_l;
+  }
 }
