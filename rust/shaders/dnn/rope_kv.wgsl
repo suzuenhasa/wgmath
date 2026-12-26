@@ -18,7 +18,7 @@ struct RopeKvParams {
   num_kv_heads: u32,
   head_dim: u32,   // even (e.g. 64 or 128)
   rope_theta: f32, // e.g. 1000000.0 for Qwen3 / 500000.0 for LLaMA-3
-  _p0: u32,
+  rms_eps: f32,    // epsilon for fused qk_norm_rope_kv (e.g. 1e-6)
 }
 
 @group(0) @binding(0) var<uniform> rp: RopeKvParams;
@@ -28,6 +28,8 @@ struct RopeKvParams {
 @group(0) @binding(4) var<storage, read_write> Q_out: array<f32>;
 @group(0) @binding(5) var<storage, read_write> K_cache: array<f32>;
 @group(0) @binding(6) var<storage, read_write> V_cache: array<f32>;
+@group(0) @binding(7) var<storage, read> q_gamma: array<f32>;
+@group(0) @binding(8) var<storage, read> k_gamma: array<f32>;
 
 // 1. NeoX split-half RoPE + Q transpose + KV-cache append
 //    Dispatch: (ceil(total_pairs / 256), 1, 1) where
@@ -155,5 +157,85 @@ fn logit_argmax_reduce(
   if (tid == 0u) {
     Q_out[bucket * 2u + 0u] = sm_val[0];
     Q_out[bucket * 2u + 1u] = bitcast<f32>(sm_idx[0]);
+  }
+}
+
+// 5. Fused Per-Head QK-RMSNorm + NeoX 1D RoPE + Q Transpose + Zero-Copy KV-Cache Scatter!
+//    Eliminates 2 extra passes, 2 GPU barriers & qNormed/kNormed VRAM round-trips per layer!
+//    Dispatch: (num_q_heads + num_kv_heads, seq_len, 1), workgroup_size(128, 1, 1)
+//    Supports head_dim <= 128 (exact 1 thread/dim for D=128!).
+@compute @workgroup_size(128, 1, 1)
+fn qk_norm_rope_kv(
+  @builtin(workgroup_id) wgid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>
+) {
+  let h = wgid.x;
+  let t = wgid.y;
+  let tid = lid.x;
+  let total_h = rp.num_q_heads + rp.num_kv_heads;
+  if (h >= total_h || t >= rp.seq_len) { return; }
+
+  let D = rp.head_dim;
+  let half_d = D >> 1u;
+  let is_q = h < rp.num_q_heads;
+  let valid = tid < D;
+
+  var x: f32 = 0.0;
+  if (valid) {
+    if (is_q) {
+      x = Q_in[(t * rp.num_q_heads + h) * D + tid];
+    } else {
+      let kh = h - rp.num_q_heads;
+      let in_idx = (t * rp.num_kv_heads + kh) * D + tid;
+      x = K_in[in_idx];
+      let cache_idx = (kh * rp.max_seq + (rp.pos_offset + t)) * D + tid;
+      V_cache[cache_idx] = V_in[in_idx];
+    }
+  }
+
+  // Parallel RMSNorm reduction over head_dim <= 128 using sm_val[0..127]
+  sm_val[tid] = x * x;
+  workgroupBarrier();
+  if (tid < 64u) { sm_val[tid] = sm_val[tid] + sm_val[tid + 64u]; }
+  workgroupBarrier();
+  if (tid < 32u) { sm_val[tid] = sm_val[tid] + sm_val[tid + 32u]; }
+  workgroupBarrier();
+  if (tid < 16u) { sm_val[tid] = sm_val[tid] + sm_val[tid + 16u]; }
+  workgroupBarrier();
+  if (tid < 8u)  { sm_val[tid] = sm_val[tid] + sm_val[tid + 8u]; }
+  workgroupBarrier();
+  if (tid < 4u)  { sm_val[tid] = sm_val[tid] + sm_val[tid + 4u]; }
+  workgroupBarrier();
+  if (tid < 2u)  { sm_val[tid] = sm_val[tid] + sm_val[tid + 2u]; }
+  workgroupBarrier();
+  let inv_rms = inverseSqrt((sm_val[0u] + sm_val[1u]) / f32(D) + rp.rms_eps);
+
+  // Store scaled normed values into sm_val[128..255] so split-half RoPE reads pairs cleanly
+  if (valid) {
+    let g = select(k_gamma[tid], q_gamma[tid], is_q);
+    sm_val[128u + tid] = x * inv_rms * g;
+  }
+  workgroupBarrier();
+
+  if (tid < half_d) {
+    let x0 = sm_val[128u + tid];
+    let x1 = sm_val[128u + tid + half_d];
+    let pos = f32(rp.pos_offset + t);
+    let inv_freq = exp2(-log2(rp.rope_theta) * f32(2u * tid) / f32(D));
+    let angle = pos * inv_freq;
+    let c = cos(angle);
+    let s = sin(angle);
+    let r0 = x0 * c - x1 * s;
+    let r1 = x1 * c + x0 * s;
+    if (is_q) {
+      let out_base = (h * rp.seq_len + t) * D;
+      Q_out[out_base + tid] = r0;
+      Q_out[out_base + tid + half_d] = r1;
+    } else {
+      let kh = h - rp.num_q_heads;
+      let cache_base = (kh * rp.max_seq + (rp.pos_offset + t)) * D;
+      K_cache[cache_base + tid] = r0;
+      K_cache[cache_base + tid + half_d] = r1;
+    }
   }
 }

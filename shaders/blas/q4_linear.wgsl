@@ -1,19 +1,8 @@
 // ============================================================================
-// wgBLAS — Asymmetric Group-32 W4A32 Quantized Linear (GEMV, Tiled GEMM, Embed)
+// wgBLAS — Asymmetric Group-32 W4A32 Quantized Linear (GEMV, Fused SwiGLU, GEMM, Embed)
 // 100% Portable Core WGSL (zero shader-f16 / subgroups required — uses unpack2x16float!)
 //
-// Weight Layout for W[N, K] (K must be a positive multiple of 32):
-//   - qweight: array<vec4<u32>> of length N * (K / 32)
-//       128-bit coalesced load per 32-weight group (4 u32 words x 8 unsigned 4-bit nibbles).
-//   - scales:  array<u32> of length N * (K / 32)
-//       1 u32 per group = pack2x16float(vec2<f32>(scale, zero_min)),
-//       dequant: w = f32(nibble) * scale + zero_min.
-//
-// Entry points:
-//   - q4_gemv  : Fast M=1..4 decode GEMV (64 threads/WG compute 4 output rows in lockstep,
-//                reusing X 4x in registers + 128-bit coalesced vec4<u32> weight loads!)
-//   - q4_gemm  : Shared-memory tiled 16x32 prefill GEMM (6 KB SMEM, 16x32 weight/act reuse)
-//   - q4_embed : Direct quantized token embedding lookup into FP32 [T, K]
+// Register-light word-streaming unpack + IEEE-754 bitcast float trick (zero slow I2F!)
 // ============================================================================
 
 struct Q4Params {
@@ -32,33 +21,27 @@ struct Q4Params {
 @group(0) @binding(2) var<storage, read> qweight: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read> scales: array<u32>;
 @group(0) @binding(4) var<storage, read_write> Y: array<f32>;
+// Optional extra bindings used only by fused q4_gate_up_swiglu
+@group(0) @binding(5) var<storage, read> qweight2: array<vec4<u32>>;
+@group(0) @binding(6) var<storage, read> scales2: array<u32>;
 
-var<workgroup> sm_red: array<vec4<f32>, 64>; // 1 KB (64-thread 4-row parallel reduction)
-var<workgroup> sm_X: array<f32, 512>;        // 2 KB (16 x 32 prefill tile)
-var<workgroup> sm_W: array<f32, 1024>;       // 4 KB (32 x 32 prefill tile) -> 7 KB total (< 16 KiB!)
+var<workgroup> sm_red: array<vec4<f32>, 64>; // 1 KB
+var<workgroup> sm_X: array<f32, 512>;        // 2 KB
+var<workgroup> sm_W: array<f32, 1024>;       // 4 KB -> 7 KB total (< 16 KiB!)
 
-fn dot_q4_group(qv: vec4<u32>, sc_packed: u32, x0: vec4<f32>, x1: vec4<f32>, x2: vec4<f32>, x3: vec4<f32>, x4: vec4<f32>, x5: vec4<f32>, x6: vec4<f32>, x7: vec4<f32>, sx: f32) -> f32 {
-  let sm = unpack2x16float(sc_packed);
-  let w0 = qv.x; let w1 = qv.y; let w2 = qv.z; let w3 = qv.w;
-  let q0 = vec4<f32>(f32(w0 & 15u), f32((w0 >> 4u) & 15u), f32((w0 >> 8u) & 15u), f32((w0 >> 12u) & 15u));
-  let q1 = vec4<f32>(f32((w0 >> 16u) & 15u), f32((w0 >> 20u) & 15u), f32((w0 >> 24u) & 15u), f32((w0 >> 28u) & 15u));
-  let q2 = vec4<f32>(f32(w1 & 15u), f32((w1 >> 4u) & 15u), f32((w1 >> 8u) & 15u), f32((w1 >> 12u) & 15u));
-  let q3 = vec4<f32>(f32((w1 >> 16u) & 15u), f32((w1 >> 20u) & 15u), f32((w1 >> 24u) & 15u), f32((w1 >> 28u) & 15u));
-  let q4 = vec4<f32>(f32(w2 & 15u), f32((w2 >> 4u) & 15u), f32((w2 >> 8u) & 15u), f32((w2 >> 12u) & 15u));
-  let q5 = vec4<f32>(f32((w2 >> 16u) & 15u), f32((w2 >> 20u) & 15u), f32((w2 >> 24u) & 15u), f32((w2 >> 28u) & 15u));
-  let q6 = vec4<f32>(f32(w3 & 15u), f32((w3 >> 4u) & 15u), f32((w3 >> 8u) & 15u), f32((w3 >> 12u) & 15u));
-  let q7 = vec4<f32>(f32((w3 >> 16u) & 15u), f32((w3 >> 20u) & 15u), f32((w3 >> 24u) & 15u), f32((w3 >> 28u) & 15u));
-  let dq = (dot(q0, x0) + dot(q1, x1)) + (dot(q2, x2) + dot(q3, x3))
-         + (dot(q4, x4) + dot(q5, x5)) + (dot(q6, x6) + dot(q7, x7));
-  return fma(dq, sm.x, sx * sm.y);
+// Fast full-rate IEEE-754 nibble->f32 dot (exact for q in 0..15, zero slow integer-to-float!)
+fn dot_word8(w: u32, x0: vec4<f32>, x1: vec4<f32>) -> f32 {
+  let magic = vec4<u32>(0x4B000000u);
+  let bias = vec4<f32>(8388608.0);
+  let sh0 = vec4<u32>(0u, 4u, 8u, 12u);
+  let sh1 = vec4<u32>(16u, 20u, 24u, 28u);
+  let q0 = bitcast<vec4<f32>>(((vec4<u32>(w) >> sh0) & vec4<u32>(15u)) | magic) - bias;
+  let q1 = bitcast<vec4<f32>>(((vec4<u32>(w) >> sh1) & vec4<u32>(15u)) | magic) - bias;
+  return dot(q0, x0) + dot(q1, x1);
 }
 
 // ----------------------------------------------------------------------------
-// 1. Fast Decode GEMV: Y[m, out_col_off + n] = dot(X[m, :], W[n, :])
-//    Dispatch: (ceil(N / 4), M, 1), workgroup_size(64, 1, 1)
-//    All 64 threads stride across 32-weight groups in lockstep across 4 output rows!
-//    - 4x fewer X reads (shared across rows r0..r3 in registers!)
-//    - 100% coalesced 128-bit vec4<u32> weight loads!
+// 1. Register-Light Coalesced Decode GEMV (64 threads/WG, 4 rows in lockstep)
 // ----------------------------------------------------------------------------
 @compute @workgroup_size(64, 1, 1)
 fn q4_gemv(
@@ -85,17 +68,57 @@ fn q4_gemv(
   var acc = vec4<f32>(0.0);
   let ones4 = vec4<f32>(1.0);
   for (var g: u32 = tid; g < n_groups; g = g + 64u) {
-    let xb = x_row_base + g * 8u;
-    let x0 = X[xb + 0u]; let x1 = X[xb + 1u];
-    let x2 = X[xb + 2u]; let x3 = X[xb + 3u];
-    let x4 = X[xb + 4u]; let x5 = X[xb + 5u];
-    let x6 = X[xb + 6u]; let x7 = X[xb + 7u];
-    let sx = dot(((x0 + x1) + (x2 + x3)) + ((x4 + x5) + (x6 + x7)), ones4);
+    let qv0 = qweight[b0 + g];
+    let qv1 = qweight[b1 + g];
+    let qv2 = qweight[b2 + g];
+    let qv3 = qweight[b3 + g];
 
-    acc.x = acc.x + dot_q4_group(qweight[b0 + g], scales[b0 + g], x0, x1, x2, x3, x4, x5, x6, x7, sx);
-    if (v1) { acc.y = acc.y + dot_q4_group(qweight[b1 + g], scales[b1 + g], x0, x1, x2, x3, x4, x5, x6, x7, sx); }
-    if (v2) { acc.z = acc.z + dot_q4_group(qweight[b2 + g], scales[b2 + g], x0, x1, x2, x3, x4, x5, x6, x7, sx); }
-    if (v3) { acc.w = acc.w + dot_q4_group(qweight[b3 + g], scales[b3 + g], x0, x1, x2, x3, x4, x5, x6, x7, sx); }
+    let xb = x_row_base + g * 8u;
+    var sx: f32 = 0.0;
+    var d0: f32 = 0.0; var d1: f32 = 0.0; var d2: f32 = 0.0; var d3: f32 = 0.0;
+
+    // Stream 1 word (8 weights = 2 vec4s of X) at a time -> <32 regs/thread, 100% occupancy!
+    {
+      let x0 = X[xb + 0u]; let x1 = X[xb + 1u];
+      sx = dot(x0 + x1, ones4);
+      d0 = dot_word8(qv0.x, x0, x1);
+      d1 = dot_word8(qv1.x, x0, x1);
+      d2 = dot_word8(qv2.x, x0, x1);
+      d3 = dot_word8(qv3.x, x0, x1);
+    }
+    {
+      let x0 = X[xb + 2u]; let x1 = X[xb + 3u];
+      sx = sx + dot(x0 + x1, ones4);
+      d0 = d0 + dot_word8(qv0.y, x0, x1);
+      d1 = d1 + dot_word8(qv1.y, x0, x1);
+      d2 = d2 + dot_word8(qv2.y, x0, x1);
+      d3 = d3 + dot_word8(qv3.y, x0, x1);
+    }
+    {
+      let x0 = X[xb + 4u]; let x1 = X[xb + 5u];
+      sx = sx + dot(x0 + x1, ones4);
+      d0 = d0 + dot_word8(qv0.z, x0, x1);
+      d1 = d1 + dot_word8(qv1.z, x0, x1);
+      d2 = d2 + dot_word8(qv2.z, x0, x1);
+      d3 = d3 + dot_word8(qv3.z, x0, x1);
+    }
+    {
+      let x0 = X[xb + 6u]; let x1 = X[xb + 7u];
+      sx = sx + dot(x0 + x1, ones4);
+      d0 = d0 + dot_word8(qv0.w, x0, x1);
+      d1 = d1 + dot_word8(qv1.w, x0, x1);
+      d2 = d2 + dot_word8(qv2.w, x0, x1);
+      d3 = d3 + dot_word8(qv3.w, x0, x1);
+    }
+
+    let sm0 = unpack2x16float(scales[b0 + g]);
+    let sm1 = unpack2x16float(scales[b1 + g]);
+    let sm2 = unpack2x16float(scales[b2 + g]);
+    let sm3 = unpack2x16float(scales[b3 + g]);
+    acc.x = fma(d0, sm0.x, fma(sx, sm0.y, acc.x));
+    acc.y = fma(d1, sm1.x, fma(sx, sm1.y, acc.y));
+    acc.z = fma(d2, sm2.x, fma(sx, sm2.y, acc.z));
+    acc.w = fma(d3, sm3.x, fma(sx, sm3.y, acc.w));
   }
 
   sm_red[tid] = acc;
@@ -124,7 +147,95 @@ fn q4_gemv(
 }
 
 // ----------------------------------------------------------------------------
-// 2. Shared-Memory Tiled Prefill GEMM: Y[M, N] = X[M, K] * W[N, K]^T
+// 2. Fused Gate + Up + SwiGLU Decode: Y[n] = silu(dot(X, W_gate[n])) * dot(X, W_up[n])
+//    Dispatch: (ceil(N / 2), M, 1), workgroup_size(64, 1, 1)
+//    Reads X ONCE for both gate & up and eliminates intermediate gate/up buffers!
+// ----------------------------------------------------------------------------
+@compute @workgroup_size(64, 1, 1)
+fn q4_gate_up_swiglu(
+  @builtin(workgroup_id) wgid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>
+) {
+  let tid = lid.x;
+  let r0 = wgid.x * 2u;
+  let m = wgid.y;
+  if (r0 >= qp.N || m >= qp.M) { return; }
+
+  let k_vec4 = qp.K >> 2u;
+  let n_groups = qp.K >> 5u;
+  let x_row_base = (qp.x_row_off + m) * k_vec4;
+  let v1 = (r0 + 1u) < qp.N;
+  let b0 = r0 * n_groups;
+  let b1 = select(b0, (r0 + 1u) * n_groups, v1);
+
+  // acc = (gate0, up0, gate1, up1)
+  var acc = vec4<f32>(0.0);
+  let ones4 = vec4<f32>(1.0);
+  for (var g: u32 = tid; g < n_groups; g = g + 64u) {
+    let gq0 = qweight[b0 + g];  let uq0 = qweight2[b0 + g];
+    let gq1 = qweight[b1 + g];  let uq1 = qweight2[b1 + g];
+
+    let xb = x_row_base + g * 8u;
+    var sx: f32 = 0.0;
+    var dg0: f32 = 0.0; var du0: f32 = 0.0; var dg1: f32 = 0.0; var du1: f32 = 0.0;
+
+    {
+      let x0 = X[xb + 0u]; let x1 = X[xb + 1u];
+      sx = dot(x0 + x1, ones4);
+      dg0 = dot_word8(gq0.x, x0, x1); du0 = dot_word8(uq0.x, x0, x1);
+      dg1 = dot_word8(gq1.x, x0, x1); du1 = dot_word8(uq1.x, x0, x1);
+    }
+    {
+      let x0 = X[xb + 2u]; let x1 = X[xb + 3u];
+      sx = sx + dot(x0 + x1, ones4);
+      dg0 = dg0 + dot_word8(gq0.y, x0, x1); du0 = du0 + dot_word8(uq0.y, x0, x1);
+      dg1 = dg1 + dot_word8(gq1.y, x0, x1); du1 = du1 + dot_word8(uq1.y, x0, x1);
+    }
+    {
+      let x0 = X[xb + 4u]; let x1 = X[xb + 5u];
+      sx = sx + dot(x0 + x1, ones4);
+      dg0 = dg0 + dot_word8(gq0.z, x0, x1); du0 = du0 + dot_word8(uq0.z, x0, x1);
+      dg1 = dg1 + dot_word8(gq1.z, x0, x1); du1 = du1 + dot_word8(uq1.z, x0, x1);
+    }
+    {
+      let x0 = X[xb + 6u]; let x1 = X[xb + 7u];
+      sx = sx + dot(x0 + x1, ones4);
+      dg0 = dg0 + dot_word8(gq0.w, x0, x1); du0 = du0 + dot_word8(uq0.w, x0, x1);
+      dg1 = dg1 + dot_word8(gq1.w, x0, x1); du1 = du1 + dot_word8(uq1.w, x0, x1);
+    }
+
+    let sg0 = unpack2x16float(scales[b0 + g]);  let su0 = unpack2x16float(scales2[b0 + g]);
+    let sg1 = unpack2x16float(scales[b1 + g]);  let su1 = unpack2x16float(scales2[b1 + g]);
+    acc.x = fma(dg0, sg0.x, fma(sx, sg0.y, acc.x));
+    acc.y = fma(du0, su0.x, fma(sx, su0.y, acc.y));
+    acc.z = fma(dg1, sg1.x, fma(sx, sg1.y, acc.z));
+    acc.w = fma(du1, su1.x, fma(sx, su1.y, acc.w));
+  }
+
+  sm_red[tid] = acc;
+  workgroupBarrier();
+  if (tid < 32u) { sm_red[tid] = sm_red[tid] + sm_red[tid + 32u]; }
+  workgroupBarrier();
+  if (tid < 16u) { sm_red[tid] = sm_red[tid] + sm_red[tid + 16u]; }
+  workgroupBarrier();
+  if (tid < 8u)  { sm_red[tid] = sm_red[tid] + sm_red[tid + 8u]; }
+  workgroupBarrier();
+  if (tid < 4u)  { sm_red[tid] = sm_red[tid] + sm_red[tid + 4u]; }
+  workgroupBarrier();
+  if (tid < 2u)  { sm_red[tid] = sm_red[tid] + sm_red[tid + 2u]; }
+  workgroupBarrier();
+
+  if (tid == 0u) {
+    let res = sm_red[0u] + sm_red[1u];
+    let stride = select(qp.out_stride, qp.N, qp.out_stride == 0u);
+    let y_base = m * stride + qp.out_col_off + r0;
+    Y[y_base + 0u] = (res.x / (1.0 + exp(-res.x))) * res.y;
+    if (v1) { Y[y_base + 1u] = (res.z / (1.0 + exp(-res.z))) * res.w; }
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 3. Shared-Memory Tiled Prefill GEMM: Y[M, N] = X[M, K] * W[N, K]^T
 //    Dispatch: (ceil(N / 32), ceil(M / 16), 1), workgroup_size(16, 16, 1)
 // ----------------------------------------------------------------------------
 @compute @workgroup_size(16, 16, 1)
@@ -132,9 +243,9 @@ fn q4_gemm(
   @builtin(workgroup_id) wgid: vec3<u32>,
   @builtin(local_invocation_id) lid: vec3<u32>
 ) {
-  let lx = lid.x; // 0..15 (N half-tile)
-  let ly = lid.y; // 0..15 (M tile)
-  let tid = ly * 16u + lx; // 0..255
+  let lx = lid.x;
+  let ly = lid.y;
+  let tid = ly * 16u + lx;
 
   let m_base = wgid.y * 16u;
   let n_base = wgid.x * 32u;
@@ -146,10 +257,6 @@ fn q4_gemm(
 
   let x_r = tid >> 3u;
   let x_v4 = tid & 7u;
-
-  // 128 threads load 32 rows x 1 group (4 u32 words -> 32 floats/row: 32*4 = 128 threads x 8 floats?
-  // Even better: 32 threads (tid < 32) each do 1 coalesced 128-bit vec4<u32> load? No, 256 threads x 4 floats:
-  // each row r in 0..31 has 8 half-words (4 floats each) -> 256 threads balanced!)
   let w_r = tid >> 3u;
   let w_half = tid & 7u;
   let w_word = w_half >> 1u;
@@ -215,8 +322,7 @@ fn q4_gemm(
 }
 
 // ----------------------------------------------------------------------------
-// 3. Direct Quantized Token Embedding Lookup: Y[t, 0..K) = dequant(W[ids[t] - row_off, :])
-//    Dispatch: (ceil(K / 256), M, 1), workgroup_size(256, 1, 1)
+// 4. Direct Quantized Token Embedding Lookup: Y[t, 0..K) = dequant(W[ids[t] - row_off, :])
 // ----------------------------------------------------------------------------
 @compute @workgroup_size(256, 1, 1)
 fn q4_embed(

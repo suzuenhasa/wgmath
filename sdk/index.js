@@ -1616,6 +1616,35 @@ export function createWgNum(device, options = {}) {
         pass.end();
         return u;
       },
+
+      /** Fused W4A32 Gate + Up + SwiGLU (`Y = silu(X*W_gate^T) * (X*W_up^T)` for M <= 4 decode, automatically uses subgroups). */
+      async encodeQ4GateUpSwiGLU(encoder, { M, N, K, X, gateQweight, gateScales, upQweight, upScales, Y, outStride = 0, outColOff = 0, xRowOff = 0 }) {
+        if (!Number.isInteger(M) || M <= 0 || !Number.isInteger(N) || N <= 0 || !Number.isInteger(K) || K <= 0 || (K & 31) !== 0) {
+          throw new RangeError(`encodeQ4GateUpSwiGLU: invalid shape (M=${M}, N=${N}, K=${K}; K must be a positive multiple of 32)`);
+        }
+        const useSg = Boolean(device.features?.has?.("subgroups"));
+        const pipe = useSg
+          ? await getPipeline("blas", "q4_linear_subgroups", "q4_gate_up_swiglu_sg")
+          : await getPipeline("blas", "q4_linear", "q4_gate_up_swiglu");
+        const u = makeUniform(new Uint32Array([M, N, K, 0, outStride, outColOff, xRowOff, 0]));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: X } },
+            { binding: 2, resource: { buffer: gateQweight } },
+            { binding: 3, resource: { buffer: gateScales } },
+            { binding: 4, resource: { buffer: Y } },
+            { binding: 5, resource: { buffer: upQweight } },
+            { binding: 6, resource: { buffer: upScales } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(N / 2), M, 1);
+        pass.end();
+        return u;
+      },
     },
 
     /** Encode wgSOLVER dense, batched, blocked panel, and subspace routines onto a `GPUCommandEncoder`. */
@@ -4884,6 +4913,34 @@ export function createWgNum(device, options = {}) {
         });
         const pass = encoder.beginComputePass();
         pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(numBuckets); pass.end();
+        return u;
+      },
+
+      /** Fused Per-Head QK-RMSNorm + NeoX 1D RoPE + Q transpose + zero-copy KV-cache scatter (headDim <= 128). */
+      async encodeQkNormRopeKv(encoder, { seqLen, posOffset = 0, maxSeq, numQHeads, numKvHeads, headDim, ropeTheta = 1000000.0, rmsEps = 1e-6, qIn, kIn, vIn, qGamma, kGamma, qOut, kCache, vCache }) {
+        if (headDim > 128 || (headDim & 1) !== 0) {
+          throw new RangeError(`encodeQkNormRopeKv: headDim must be an even integer <= 128 (got ${headDim})`);
+        }
+        const pipe = await getPipeline("dnn", "rope_kv", "qk_norm_rope_kv");
+        const ab = new ArrayBuffer(32), dv = new DataView(ab);
+        dv.setUint32(0, seqLen, true); dv.setUint32(4, posOffset, true); dv.setUint32(8, maxSeq, true);
+        dv.setUint32(12, numQHeads, true); dv.setUint32(16, numKvHeads, true); dv.setUint32(20, headDim, true);
+        dv.setFloat32(24, ropeTheta, true); dv.setFloat32(28, rmsEps, true);
+        const u = makeUniform(new Uint8Array(ab));
+        const bg = device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: { buffer: qIn } }, { binding: 2, resource: { buffer: kIn } },
+            { binding: 3, resource: { buffer: vIn } }, { binding: 4, resource: { buffer: qOut } },
+            { binding: 5, resource: { buffer: kCache } }, { binding: 6, resource: { buffer: vCache } },
+            { binding: 7, resource: { buffer: qGamma } }, { binding: 8, resource: { buffer: kGamma } },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(numQHeads + numKvHeads, seqLen, 1);
+        pass.end();
         return u;
       },
     },

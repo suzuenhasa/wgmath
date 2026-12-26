@@ -273,6 +273,11 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
       M: number; N: number; K: number; tokenIds: GPUBuffer; qweight: GPUBuffer; scales: GPUBuffer; Y: GPUBuffer;
       rowOffset?: number;
     }): Promise<GPUBuffer>;
+    encodeQ4GateUpSwiGLU(encoder: GPUCommandEncoder, args: {
+      M: number; N: number; K: number; X: GPUBuffer;
+      gateQweight: GPUBuffer; gateScales: GPUBuffer; upQweight: GPUBuffer; upScales: GPUBuffer; Y: GPUBuffer;
+      outStride?: number; outColOff?: number; xRowOff?: number;
+    }): Promise<GPUBuffer>;
   };
   solver: {
     encodePolar3x3Batched(encoder: GPUCommandEncoder, args: {
@@ -678,6 +683,12 @@ export declare function createWgNum(device: GPUDevice, options?: WgNumOptions): 
     }): Promise<DestroyableHandle>;
     encodeLogitArgmax(encoder: GPUCommandEncoder, args: {
       vocabSize: number; numBuckets?: number; logits: GPUBuffer; outPairs: GPUBuffer;
+    }): Promise<GPUBuffer>;
+    encodeQkNormRopeKv(encoder: GPUCommandEncoder, args: {
+      seqLen: number; posOffset?: number; maxSeq: number;
+      numQHeads: number; numKvHeads: number; headDim: number; ropeTheta?: number; rmsEps?: number;
+      qIn: GPUBuffer; kIn: GPUBuffer; vIn: GPUBuffer; qGamma: GPUBuffer; kGamma: GPUBuffer;
+      qOut: GPUBuffer; kCache: GPUBuffer; vCache: GPUBuffer;
     }): Promise<GPUBuffer>;
   };
   graph: {
